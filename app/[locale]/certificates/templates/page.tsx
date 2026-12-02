@@ -784,7 +784,7 @@ export default function CertificateTemplatesPage() {
         // Fetch organizations first
         const { data: orgsData, error: orgsError } = await supabase
           .from('organizations')
-          .select('*')
+          .select('id,slug,name,description,logo,primary_color,secondary_color,abbreviation')
           .in('slug', currentUser.organizationSlugs);
         
         if (orgsError) {
@@ -796,13 +796,12 @@ export default function CertificateTemplatesPage() {
         // Fetch templates (we'll need to create this table)
         const { data: templatesData, error: templatesError } = await supabase
           .from('certificate_templates')
-          .select('*')
+          .select('id,name,description,background_image,organization_slug,is_default,created_at,updated_at,design_settings')
           .in('organization_slug', currentUser.organizationSlugs)
           .order('created_at', { ascending: false });
         
         if (templatesError) {
           // If table doesn't exist yet, just set empty array
-          console.log('Certificate templates table not found, showing empty state');
           setTemplates([]);
         } else {
           setTemplates(templatesData || []);

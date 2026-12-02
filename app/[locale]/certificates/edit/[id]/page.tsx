@@ -121,7 +121,7 @@ export default function EditCertificatePage() {
         const { data, error } = await supabase
           .from('user_module_access')
           .select(`
-            *,
+            id, organization_id, organization_role, is_super_admin, notes,
             organizations:organization_id (
               slug
             )
@@ -135,9 +135,12 @@ export default function EditCertificatePage() {
           return;
         }
         
-        const orgSlugs = data
-          ?.filter(item => item.organizations?.slug)
-          .map(item => item.organizations.slug) || [];
+        const orgSlugs = (data || []).flatMap((item) => {
+          const relation = Array.isArray(item.organizations)
+            ? item.organizations[0]
+            : item.organizations;
+          return relation?.slug ? [relation.slug] : [];
+        });
         
         setUserOrgSlugs(orgSlugs);
       } catch (error) {
@@ -159,7 +162,7 @@ export default function EditCertificatePage() {
         // Fetch certificate
         const { data: certData, error: certError } = await supabase
           .from('certificates')
-          .select('*')
+          .select('id,certificatenumber,fullname,coursename,issuedate,certificateurl,organization,organization_slug,created_at,updated_at,instructor,duration,language,certificate_title')
           .eq('id', certificateId)
           .single();
         

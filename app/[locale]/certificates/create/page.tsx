@@ -7,7 +7,6 @@ import {
 import Link from 'next/link';
 import Image from 'next/image';
 import { useUser } from '@clerk/nextjs';
-import { certificatesSupabase as supabase } from '@/app/_services/certificatesSupabaseClient';
 import AIBulkCertificate from '@/app/components/certificates/AIBulkCertificate';
 import { getCertificateOrganizationSlugs } from '@/app/_services/organizationAccessService';
 import { useUserModules } from '@/app/hooks/useUserModules';
@@ -972,33 +971,20 @@ export default function CreateCertificatePage() {
           return;
         }
         
-        // Fetch organizations
-        const { data: orgsData, error: orgsError } = await supabase
-          .from('organizations')
-          .select('*')
-          .in('slug', currentUser.organizationSlugs || []);
-        
-        if (orgsError) {
-          throw orgsError;
+        const [organizationsResponse, templatesResponse] = await Promise.all([
+          fetch('/api/certificates/organizations', { cache: 'no-store' }),
+          fetch('/api/certificates/templates', { cache: 'no-store' }),
+        ]);
+        const organizationsPayload = await organizationsResponse.json();
+        const templatesPayload = await templatesResponse.json();
+        if (!organizationsResponse.ok) {
+          throw new Error(organizationsPayload.error || 'Kurumlar yüklenemedi');
         }
-        
-        setOrganizations(orgsData || []);
-        
-        // Fetch templates for user's organizations
-        const { data: templatesData, error: templatesError } = await supabase
-          .from('certificate_templates')
-          .select('*')
-          .in('organization_slug', currentUser.organizationSlugs || [])
-          .order('is_default', { ascending: false })
-          .order('created_at', { ascending: false });
-        
-        if (templatesError) {
-          // If templates table doesn't exist, just log and continue
-          console.log('Templates not available:', templatesError);
-          setTemplates([]);
-        } else {
-          setTemplates(templatesData || []);
+        if (!templatesResponse.ok) {
+          throw new Error(templatesPayload.error || 'Şablonlar yüklenemedi');
         }
+        setOrganizations(organizationsPayload.organizations || []);
+        setTemplates(templatesPayload.templates || []);
         
       } catch (error: unknown) {
         console.error('Error fetching data:', error);
@@ -1042,7 +1028,6 @@ export default function CreateCertificatePage() {
 
   // Handle recipients with emails update
   const handleRecipientsWithEmailsUpdate = (recipients: Array<{ name: string; email?: string }>) => {
-    console.log('Received recipients with emails:', recipients);
     setRecipientsWithEmails(recipients);
     setAiRecipients(recipients.map((r) => r.name));
     setMultipleFormData((prev) => ({
@@ -1086,40 +1071,31 @@ export default function CreateCertificatePage() {
 
       let sentCount = 0;
       const errors: string[] = [];
-
-      for (const cert of validCertificates) {
-        try {
-          const response = await fetch('/api/certificates/send-emails', {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-            },
-            body: JSON.stringify({
-              certificates: [cert],
-              customMessage: message,
-              locale,
-            }),
-          });
-
-          const result = await response.json();
-
-          if (result.success && result.sent > 0) {
-            sentCount++;
-          } else {
-            errors.push(`${cert.fullname}: ${result.error || 'Gönderilemedi'}`);
-          }
-        } catch (error: unknown) {
-          const errorMessage = error instanceof Error ? error.message : 'Hata';
-          errors.push(`${cert.fullname}: ${errorMessage}`);
-        }
-
-        const percentage = Math.round((sentCount / validCertificates.length) * 100);
-        setEmailProgress({
-          sent: sentCount,
-          total: validCertificates.length,
-          percentage,
+      try {
+        const response = await fetch('/api/certificates/send-emails', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            certificates: validCertificates.map((cert) => ({ id: cert.id, email: cert.email })),
+            customMessage: message,
+            locale,
+          }),
         });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || 'E-postalar gönderilemedi');
+        sentCount = Number(result.sent) || 0;
+        for (const item of result.results || []) {
+          if (!item.success && item.error) errors.push(item.error);
+        }
+      } catch (error: unknown) {
+        errors.push(error instanceof Error ? error.message : 'E-posta gönderme hatası');
       }
+
+      setEmailProgress({
+        sent: sentCount,
+        total: validCertificates.length,
+        percentage: Math.round((sentCount / validCertificates.length) * 100),
+      });
 
       if (sentCount > 0) {
         setEmailSent(true);
@@ -1384,30 +1360,21 @@ export default function CreateCertificatePage() {
           };
         });
         
-        console.log('Multiple certificates data to insert:', {
-          count: certificatesToCreate.length,
-          sample: certificatesToCreate[0],
-          allData: certificatesToCreate
+        const createResponse = await fetch('/api/certificates/create', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            organizationSlug: activeOrganization?.slug,
+            templateId: selectedTemplate?.id,
+            recipients: entriesForCreation,
+            fields: certificatesToCreate[0],
+          }),
         });
-        
-        // Insert all certificates
-        const { data, error: insertError } = await supabase
-          .from('certificates')
-          .insert(certificatesToCreate)
-          .select();
-        
-        console.log('Multiple certificates insert result:', { data, error: insertError });
-        
-        if (insertError) {
-          console.error('Multiple certificates insert error details:', {
-            message: insertError.message,
-            details: insertError.details,
-            hint: insertError.hint,
-            code: insertError.code,
-            full: insertError
-          });
-          throw new Error(`Supabase error: ${insertError.message || 'Unknown database error'}`);
+        const createPayload = await createResponse.json();
+        if (!createResponse.ok) {
+          throw new Error(createPayload.error || 'Sertifikalar oluşturulamadı');
         }
+        const data = createPayload.certificates || [];
         
         // Success! Store created certificates and match with email info from Excel
         setSuccess(true);
@@ -1415,7 +1382,17 @@ export default function CreateCertificatePage() {
         
         // Store certificates and match emails from recipientsWithEmails (from Excel upload)
         const orgName = activeOrganization?.name || 'Kurum';
-        const certificatesData = data.map(
+        const certificatesData: Array<{
+          id: number;
+          fullname: string;
+          email?: string;
+          certificatenumber: string;
+          certificateurl: string;
+          coursename: string;
+          description?: string;
+          organization?: string;
+          organization_slug?: string;
+        }> = data.map(
           (
             cert: {
               id: number;
@@ -1470,42 +1447,36 @@ export default function CreateCertificatePage() {
           updated_at: new Date().toISOString()
         };
         
-        console.log('Certificate data to insert:', certificateData);
-        
-        const { data, error: insertError } = await supabase
-          .from('certificates')
-          .insert([certificateData])
-          .select();
-        
-        console.log('Supabase insert result:', { data, error: insertError });
-        
-        if (insertError) {
-          console.error('Supabase insert error details:', {
-            message: insertError.message,
-            details: insertError.details,
-            hint: insertError.hint,
-            code: insertError.code,
-            full: insertError
-          });
-          throw new Error(`Supabase error: ${insertError.message || 'Unknown database error'}`);
+        const createResponse = await fetch('/api/certificates/create', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            organizationSlug: orgSlug,
+            templateId: selectedTemplate?.id,
+            recipients: [{ name: formData.fullname }],
+            fields: certificateData,
+          }),
+        });
+        const createPayload = await createResponse.json();
+        if (!createResponse.ok) {
+          throw new Error(createPayload.error || 'Sertifika oluşturulamadı');
         }
+        const data = createPayload.certificates || [];
         
         // Success! Store single certificate
         setSuccess(true);
         setIsBulkCreation(false);
-        setCreatedCertificateNumber(formData.certificatenumber);
+        setCreatedCertificateNumber(data?.[0]?.certificatenumber || null);
         
         // Get organization name
         const orgName = activeOrganization?.name || formData.instructor || 'Kurum';
-        console.log('Single certificate - Organization:', orgName, 'Organizations:', organizations);
-        
         // Store single certificate
         setCreatedCertificates([{
           id: data?.[0]?.id || 0,
           fullname: formData.fullname || '',
           email: undefined, // Single certificate doesn't have email in form
-          certificatenumber: formData.certificatenumber,
-          certificateurl: certificateUrl,
+          certificatenumber: data?.[0]?.certificatenumber || '',
+          certificateurl: data?.[0]?.certificateurl || certificateUrl,
           coursename: formData.coursename,
           description: formData.description,
           organization: orgName
@@ -1513,13 +1484,6 @@ export default function CreateCertificatePage() {
       }
       
     } catch (error: unknown) {
-      console.error('Error creating certificate:', error);
-      console.error('Error details:', {
-        message: error instanceof Error ? error.message : 'Unknown error',
-        stack: error instanceof Error ? error.stack : undefined,
-        type: typeof error,
-        stringified: JSON.stringify(error, null, 2)
-      });
       setError(error instanceof Error ? error.message : 'An error occurred');
     } finally {
       setSubmitting(false);

@@ -43,11 +43,6 @@ export default function CertificatesLayout({ children, params }: CertificatesLay
       const hasCertificates = isSuperAdmin || modules.some(module => module.key === 'certificates');
       setHasCertificatesAccess(hasCertificates);
       
-      console.log('🔍 Certificates access check:', {
-        modulesCount: modules.length,
-        modules: modules.map(m => m.key),
-        hasCertificates
-      });
     };
     
     checkCertificatesAccess();

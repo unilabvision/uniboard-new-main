@@ -30,7 +30,10 @@ export async function GET(request: NextRequest) {
 
   let query = authResult.supabase
     .from(CERTIFICATE_ISSUANCE_TABLE)
-    .select('*', { count: 'exact' })
+    .select(
+      'id,created_at,updated_at,kind,status,eligible_at,recipient_name,recipient_email,source_type,source_id,event_id,event_name,course_id,course_name,order_id,certificate_title,locale,issued_certificate_id,issued_certificatenumber,issued_at,email_sent_at,error',
+      { count: 'exact' }
+    )
     .order('eligible_at', { ascending: false })
     .limit(500);
 

@@ -52,8 +52,6 @@ async function getMailTransporter() {
 // Send course purchase confirmation email
 const sendPurchaseConfirmationEmail = async (userInfo, courseInfo, orderInfo, locale = 'tr', courseType = 'online') => {
   try {
-    console.log('Starting email send process...');
-
     const transporter = await getMailTransporter();
     
     const isTurkish = locale === 'tr';
@@ -480,12 +478,7 @@ ${isCertificate ? (orderInfo.organizationName || (isTurkish ? 'Kurum' : 'Organiz
       bcc: process.env.NOTIFICATION_EMAILS ? process.env.NOTIFICATION_EMAILS.split(',') : []
     };
     
-    console.log('Sending email to:', userInfo.email);
-    console.log('Email subject:', subject);
-    console.log('Email type:', isCertificate ? 'certificate' : (isLive ? 'live course' : 'online course'));
-    
     const result = await transporter.sendMail(mailOptions);
-    console.log('Email sent successfully! Message ID:', result.messageId);
     
     return {
       success: true,
@@ -508,7 +501,6 @@ ${isCertificate ? (orderInfo.organizationName || (isTurkish ? 'Kurum' : 'Organiz
 
 // Send certificate completion email - specialized function
 const sendCertificateCompletionEmail = async (userInfo, courseInfo, certificateNumber, certificateUrl, locale = 'tr', customMessage = '', organizationName = '') => {
-  console.log('sendCertificateCompletionEmail - organizationName:', organizationName);
   const orderInfo = {
     orderId: certificateNumber,
     amount: 'Sertifika',
@@ -518,8 +510,6 @@ const sendCertificateCompletionEmail = async (userInfo, courseInfo, certificateN
     customMessage: customMessage,
     organizationName: organizationName
   };
-  console.log('sendCertificateCompletionEmail - orderInfo.organizationName:', orderInfo.organizationName);
-
   return await sendPurchaseConfirmationEmail(userInfo, courseInfo, orderInfo, locale, 'certificate');
 };
 

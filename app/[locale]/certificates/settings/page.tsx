@@ -657,7 +657,7 @@ export default function OrganizationSettingsPage() {
 
         const { data, error } = await supabase
           .from('organizations')
-          .select('*')
+          .select('id,slug,name,description,logo,website,primary_color,secondary_color,created_at,updated_at')
           .in('slug', orgSlugs)
           .order('name', { ascending: true });
         
@@ -895,7 +895,6 @@ export default function OrganizationSettingsPage() {
     }
     
     setLogoFile(file);
-    console.log('File selected:', file.name, file.size, file.type);
   };
 
   // Upload logo to Supabase storage
@@ -923,14 +922,6 @@ export default function OrganizationSettingsPage() {
       const fileName = `${formData.slug}-${Date.now()}.${fileExt}`;
       const filePath = `organization-logos/${formData.slug}/${fileName}`;
       
-      console.log('Preparing to upload:', {
-        fileName,
-        filePath,
-        fileSize: logoFile.size,
-        fileType: logoFile.type,
-        fileBase64Length: fileBase64.length
-      });
-      
       // Check if bucket exists
       const { data: buckets, error: bucketsError } = await supabase.storage.listBuckets();
       
@@ -939,24 +930,18 @@ export default function OrganizationSettingsPage() {
         throw new Error('Unable to list storage buckets');
       }
       
-      console.log('Available buckets:', buckets.map(b => b.name));
-      
       // Make sure the bucket exists - try with available buckets
       // Instead of checking for a specific bucket, use the first available bucket or a default
       const availableBuckets = buckets.map(b => b.name);
-      console.log('All available buckets:', availableBuckets);
-      
       // Try to use 'unilab' bucket or the first available bucket if it doesn't exist
       let bucketName = 'unilab';
       if (!availableBuckets.includes(bucketName) && availableBuckets.length > 0) {
         bucketName = availableBuckets[0];
-        console.log(`Bucket 'unilab' not found, using available bucket: ${bucketName}`);
       }
       
       // Try direct file upload first (this might be more reliable with certain policies)
       try {
-        console.log('Attempting direct file upload to bucket:', bucketName);
-        const { data: directData, error: directError } = await supabase.storage
+        const { error: directError } = await supabase.storage
           .from(bucketName)
           .upload(filePath, logoFile, {
             cacheControl: '3600',
@@ -972,14 +957,10 @@ export default function OrganizationSettingsPage() {
           }
           // Continue to try the blob method below
         } else {
-          console.log('Direct upload successful!', directData);
-          
           // Create public URL using the proper method
           const { data: publicUrlData } = supabase.storage
             .from(bucketName)
             .getPublicUrl(filePath);
-          
-          console.log('Public URL data:', publicUrlData);
           
           const logoUrl = publicUrlData.publicUrl;
           
@@ -989,14 +970,11 @@ export default function OrganizationSettingsPage() {
           return logoUrl;
         }
         
-        console.log('Direct upload failed, trying blob method instead. Error:', directError);
       } catch (directUploadError) {
         console.error('Error in direct upload:', directUploadError);
       }
       
       // If direct upload failed, try with blob method
-      console.log('Using blob upload method...');
-      
       // Use direct file upload from base64 data
       // First, remove the data:image/xxx;base64, part
       const base64Data = fileBase64.split(',')[1];
@@ -1016,8 +994,7 @@ export default function OrganizationSettingsPage() {
       const blob = new Blob(byteArrays, { type: logoFile.type });
       
       // Upload the blob
-      console.log('Uploading to bucket:', bucketName, 'path:', filePath);
-      const { data, error } = await supabase.storage
+      const { error } = await supabase.storage
         .from(bucketName)
         .upload(filePath, blob, {
           cacheControl: '3600',
@@ -1034,14 +1011,10 @@ export default function OrganizationSettingsPage() {
         throw new Error(`Upload failed: ${error.message || 'Unknown error'}`);
       }
       
-      console.log('Upload successful, data:', data);
-      
       // Create public URL using the proper method
       const { data: publicUrlData } = supabase.storage
         .from(bucketName)
         .getPublicUrl(filePath);
-      
-      console.log('Public URL data:', publicUrlData);
       
       const logoUrl = publicUrlData.publicUrl;
       

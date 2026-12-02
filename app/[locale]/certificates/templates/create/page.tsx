@@ -457,7 +457,7 @@ export default function CreateTemplatePage() {
       try {
         const { data, error } = await supabase
           .from('organizations')
-          .select('*')
+          .select('id,slug,name,description,logo,primary_color,secondary_color,abbreviation')
           .in('slug', currentUser.organizationSlugs);
         
         if (error) {

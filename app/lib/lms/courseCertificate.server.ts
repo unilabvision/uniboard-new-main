@@ -215,6 +215,9 @@ export async function ensureCourseCertificate(
     .select('id,certificate_number,certificate_url,issue_date')
     .single();
 
-  if (linkError) throw new Error(linkError.message);
+  if (linkError) {
+    await identity.from('certificates').delete().eq('id', publicCertificate.id);
+    throw new Error(linkError.message);
+  }
   return linkedCertificate as StudentCertificate;
 }

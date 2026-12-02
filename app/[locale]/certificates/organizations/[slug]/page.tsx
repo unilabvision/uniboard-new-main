@@ -498,7 +498,7 @@ export default function OrganizationCertificatesPage() {
           // Fetch certificates for Massive Bioinformatics
           const { data: certsData, error: certsError } = await supabase
             .from('certificates')
-            .select('*')
+            .select('id,certificatenumber,fullname,coursename,issuedate,certificateurl,organization,organization_slug,created_at,updated_at,instructor,duration,language,certificate_title')
             .eq('organization_slug', 'massive-bioinformatics')
             .order('created_at', { ascending: false });
           
@@ -509,7 +509,7 @@ export default function OrganizationCertificatesPage() {
           // Fetch other organizations dynamically
           const { data: orgData, error: orgError } = await supabase
             .from('organizations')
-            .select('*')
+            .select('id,slug,name,description,logo,primary_color,secondary_color,website')
             .eq('slug', slug)
             .single();
           
@@ -526,7 +526,7 @@ export default function OrganizationCertificatesPage() {
           // Fetch certificates for this organization
           const { data: certsData, error: certsError } = await supabase
             .from('certificates')
-            .select('*')
+            .select('id,certificatenumber,fullname,coursename,issuedate,certificateurl,organization,organization_slug,created_at,updated_at,instructor,duration,language,certificate_title')
             .eq('organization_slug', slug)
             .order('created_at', { ascending: false });
           

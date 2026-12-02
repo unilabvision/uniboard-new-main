@@ -18,7 +18,7 @@ export async function GET() {
 
   let query = authResult.supabase
     .from('organizations')
-    .select('id, slug, name')
+    .select('id,slug,name,logo,primary_color,secondary_color,abbreviation')
     .order('name', { ascending: true });
   if (allowedSlugs) query = query.in('slug', allowedSlugs);
   const { data, error } = await query;

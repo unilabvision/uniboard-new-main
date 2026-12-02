@@ -536,7 +536,7 @@ export default function EditTemplatePage() {
         // Fetch template
         const { data: templateData, error: templateError } = await supabase
           .from('certificate_templates')
-          .select('*')
+          .select('id,name,description,background_image,organization_slug,is_default,created_at,updated_at,design_settings')
           .eq('id', templateId)
           .single();
         
@@ -724,7 +724,7 @@ export default function EditTemplatePage() {
         // Fetch organizations
         const { data: orgsData, error: orgsError } = await supabase
           .from('organizations')
-          .select('*')
+          .select('id,slug,name,description,logo,primary_color,secondary_color,abbreviation')
           .in('slug', currentUser.organizationSlugs);
         
         if (orgsError) {

@@ -53,7 +53,7 @@ export async function checkOrganizationAccess(clerkUserId: string, organizationI
     // Check if user has access to the certificates module and this specific organization
     const { data, error } = await supabase
       .from('user_module_access')
-      .select('*')
+      .select('id, clerk_user_id, module_key, organization_id, organization_role, is_enabled')
       .eq('clerk_user_id', clerkUserId)
       .eq('module_key', 'certificates')
       .eq('organization_id', organizationId)
@@ -95,7 +95,7 @@ export async function checkAnyCertificatesAccess(clerkUserId: string) {
     // Check if user has access to the certificates module for any organization
     const { data, error } = await supabase
       .from('user_module_access')
-      .select('*')
+      .select('organization_id')
       .eq('clerk_user_id', clerkUserId)
       .eq('module_key', 'certificates')
       .eq('is_enabled', true);
@@ -118,7 +118,7 @@ export async function checkAnyCertificatesAccess(clerkUserId: string) {
       if (organizationIds.length > 0) {
         const { data: orgs, error: orgsError } = await supabase
           .from('organizations')
-          .select('*')
+          .select('id, name, slug, logo_url, primary_color, secondary_color, abbreviation')
           .in('id', organizationIds);
         
         if (orgsError) {
@@ -172,7 +172,7 @@ export async function getUserOrganizations(clerkUserId: string) {
     // First get the user's module access records
     const { data: accessData, error: accessError } = await supabase
       .from('user_module_access')
-      .select('*')
+      .select('organization_id')
       .eq('clerk_user_id', clerkUserId)
       .eq('module_key', 'certificates')
       .eq('is_enabled', true);
@@ -194,7 +194,7 @@ export async function getUserOrganizations(clerkUserId: string) {
     // Fetch the organizations
     const { data: organizations, error: orgsError } = await supabase
       .from('organizations')
-      .select('*')
+      .select('id, name, slug, logo_url, primary_color, secondary_color, abbreviation')
       .in('id', organizationIds)
       .order('name', { ascending: true });
     

@@ -1,5 +1,37 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireCertificatesCapability } from '@/app/lib/certificates/access';
+import {
+  requireCertificatesCapability,
+  requireCertificatesModuleUser,
+} from '@/app/lib/certificates/access';
+import { resolveCertificateOrganizationSlugs } from '@/app/lib/certificates/organizationScope';
+
+export async function GET() {
+  const authResult = await requireCertificatesModuleUser();
+  if (authResult.error || !authResult.supabase) {
+    return NextResponse.json({ error: authResult.error }, { status: authResult.status });
+  }
+
+  const allowedSlugs = await resolveCertificateOrganizationSlugs({
+    supabase: authResult.supabase,
+    clerkUserId: authResult.userId,
+    isSuperAdmin: authResult.isSuperAdmin,
+  });
+  if (allowedSlugs && allowedSlugs.length === 0) {
+    return NextResponse.json({ templates: [] });
+  }
+
+  let query = authResult.supabase
+    .from('certificate_templates')
+    .select(
+      'id,name,description,background_image,organization_slug,is_default,created_at,updated_at,design_settings'
+    )
+    .order('is_default', { ascending: false })
+    .order('created_at', { ascending: false });
+  if (allowedSlugs) query = query.in('organization_slug', allowedSlugs);
+  const { data, error } = await query;
+  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  return NextResponse.json({ templates: data || [] });
+}
 
 export async function POST(request: NextRequest) {
   const authResult = await requireCertificatesCapability('templates');
@@ -57,7 +89,9 @@ export async function POST(request: NextRequest) {
           updated_at: new Date().toISOString(),
         },
       ])
-      .select()
+      .select(
+        'id,name,description,background_image,organization_slug,is_default,created_at,updated_at,design_settings'
+      )
       .single();
 
     if (error) {
