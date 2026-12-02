@@ -7,7 +7,7 @@ import { useParams } from 'next/navigation';
 import { useUser } from '@clerk/nextjs';
 import {
   BookOpen, PlayCircle, ArrowLeft, Clock, User,
-  Video, Calendar,
+  Video, Calendar, Award,
 } from 'lucide-react';
 import { getUserEnrolledCourses } from '@/app/lib/lms/enrollmentService';
 
@@ -16,6 +16,10 @@ interface EnrolledCourse {
   course_id: string;
   enrolled_at: string;
   progress_percentage: number;
+  certificate?: {
+    certificate_number: string;
+    certificate_url: string;
+  } | null;
   myuni_courses: {
     id: string;
     slug: string;
@@ -55,6 +59,7 @@ const texts = {
     emptyTitle: 'Henüz kayıtlı kursunuz yok',
     emptySubtitle: 'Kurslara kayıt olduktan sonra burada görünecekler',
     continueLearning: 'Öğrenmeye Devam Et',
+    viewCertificate: 'Sertifikayı Görüntüle',
     progress: 'İlerleme',
     instructor: 'Eğitmen',
     enrolledAt: 'Kayıt tarihi',
@@ -69,6 +74,7 @@ const texts = {
     emptyTitle: 'No enrolled courses yet',
     emptySubtitle: 'Courses will appear here after you enroll',
     continueLearning: 'Continue Learning',
+    viewCertificate: 'View Certificate',
     progress: 'Progress',
     instructor: 'Instructor',
     enrolledAt: 'Enrolled',
@@ -224,6 +230,17 @@ export default function StudentsPage() {
                       <PlayCircle className="w-4 h-4 mr-2" />
                       {t.continueLearning}
                     </Link>
+                    {enrollment.certificate?.certificate_url && (
+                      <a
+                        href={enrollment.certificate.certificate_url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="mt-2 flex w-full items-center justify-center rounded-lg bg-green-600 px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-green-700"
+                      >
+                        <Award className="mr-2 h-4 w-4" />
+                        {t.viewCertificate}
+                      </a>
+                    )}
                   </div>
                 </div>
               );

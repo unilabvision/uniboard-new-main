@@ -10,7 +10,6 @@ import {
   Lock, BookOpen, Video, FileText, ExternalLink,
 } from 'lucide-react';
 import { VimeoPlayer } from '@/app/components/lms/VimeoPlayer';
-import { ProgressService } from '@/app/[locale]/lms/progress/progressService';
 import { getUserEnrollment } from '@/app/lib/lms/enrollmentService';
 import { processCourseSectionsForDisplay } from '@/app/lib/lms/courseContent';
 import {
@@ -82,6 +81,8 @@ const texts = {
     notFound: 'Kurs bulunamadı',
     selectLesson: 'Başlamak için soldan bir ders seçin',
     completed: 'Tamamlandı',
+    markCompleted: 'Dersi Tamamla',
+    certificateReady: 'Sertifikanız hazır',
     openResource: 'PDF / Kaynağı Aç',
   },
   en: {
@@ -95,6 +96,8 @@ const texts = {
     notFound: 'Course not found',
     selectLesson: 'Select a lesson from the sidebar to start',
     completed: 'Completed',
+    markCompleted: 'Mark as completed',
+    certificateReady: 'Your certificate is ready',
     openResource: 'Open PDF / Resource',
   },
 };
@@ -114,6 +117,7 @@ export default function WatchCoursePage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [isEnrolled, setIsEnrolled] = useState(false);
+  const [certificateUrl, setCertificateUrl] = useState<string | null>(null);
 
   const allLessons = useMemo(
     () => sections.flatMap((s) => s.lessons).sort((a, b) => a.order_index - b.order_index),
@@ -199,16 +203,15 @@ export default function WatchCoursePage() {
 
         const lessonIds = processedSections.flatMap((s) => s.lessons.map((l) => l.id));
         if (lessonIds.length > 0) {
-          const { data: progressData } = await supabase
-            .from('myuni_user_progress')
-            .select('lesson_id, is_completed')
-            .eq('user_id', user.id)
-            .in('lesson_id', lessonIds);
-
-          const completed = new Set(
-            (progressData || []).filter((p) => p.is_completed).map((p) => p.lesson_id)
+          const progressResponse = await fetch(
+            `/api/lms/student/progress?courseId=${encodeURIComponent(courseData.id)}`,
+            { cache: 'no-store' }
           );
-          setCompletedLessons(completed);
+          if (progressResponse.ok) {
+            const progressPayload = await progressResponse.json();
+            setCompletedLessons(new Set(progressPayload.completedLessonIds || []));
+            setCertificateUrl(progressPayload.certificateUrl || null);
+          }
         }
 
         const lessonParam = searchParams.get('lesson');
@@ -239,16 +242,44 @@ export default function WatchCoursePage() {
       : 0;
 
     try {
-      await ProgressService.updateVideoProgress(user.id, activeLesson.id, watchSeconds, watchSeconds);
-
+      const response = await fetch('/api/lms/student/progress', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          lessonId: activeLesson.id,
+          watchTimeSeconds: watchSeconds,
+          lastPositionSeconds: watchSeconds,
+          completed: percent >= 90,
+        }),
+      });
+      if (!response.ok) throw new Error('Progress update failed');
+      const result = await response.json();
       if (percent >= 90) {
-        await ProgressService.markLessonCompleted(user.id, activeLesson.id);
         setCompletedLessons((prev) => new Set([...prev, activeLesson.id]));
       }
+      setCertificateUrl(result.certificateUrl || null);
     } catch (err) {
       console.error('Error saving progress:', err);
     }
   }, [user, activeLesson, activeVideo]);
+
+  const handleResourceCompleted = useCallback(async () => {
+    if (!activeLesson) return;
+    const response = await fetch('/api/lms/student/progress', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        lessonId: activeLesson.id,
+        watchTimeSeconds: 0,
+        lastPositionSeconds: 0,
+        completed: true,
+      }),
+    });
+    if (!response.ok) return;
+    const result = await response.json();
+    setCompletedLessons((prev) => new Set([...prev, activeLesson.id]));
+    setCertificateUrl(result.certificateUrl || null);
+  }, [activeLesson]);
 
   if (!isLoaded || loading) {
     return (
@@ -314,6 +345,16 @@ export default function WatchCoursePage() {
             {course.title}
           </h1>
         </div>
+        {certificateUrl && (
+          <a
+            href={certificateUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="rounded-lg bg-green-600 px-3 py-2 text-sm font-medium text-white hover:bg-green-700"
+          >
+            {t.certificateReady}
+          </a>
+        )}
       </header>
 
       <div className="flex flex-1 flex-col lg:flex-row overflow-hidden">
@@ -353,6 +394,15 @@ export default function WatchCoursePage() {
                   {t.openResource}
                   <ExternalLink className="h-4 w-4" />
                 </a>
+                {!completedLessons.has(activeLesson.id) && (
+                  <button
+                    type="button"
+                    onClick={handleResourceCompleted}
+                    className="mt-3 rounded-lg border border-neutral-600 px-5 py-2 text-sm font-medium text-white hover:bg-neutral-800"
+                  >
+                    {t.markCompleted}
+                  </button>
+                )}
               </div>
             ) : activeLesson ? (
               <div className="text-center text-neutral-400 p-8">

@@ -12,6 +12,7 @@ import {
   type CertificateIssuanceKind,
   type CertificateIssuanceStatus,
 } from '@/app/lib/certificates/issuance';
+import { getLearningAdminClient } from '@/app/lib/supabase/adminDatabases.server';
 
 export type LatestEventInfo = {
   id: string;
@@ -340,7 +341,7 @@ async function syncCourseAchievementCandidates(): Promise<{
 
   const { data: enrollments, error } = await supabase
     .from('myuni_enrollments')
-    .select('id, user_id, course_id, progress_percentage, enrolled_at, updated_at, is_active')
+    .select('id,user_id,course_id,progress_percentage,enrolled_at,is_active')
     .eq('is_active', true)
     .gte('progress_percentage', 100)
     .limit(2000);
@@ -354,7 +355,8 @@ async function syncCourseAchievementCandidates(): Promise<{
   if (list.length === 0) return { scanned: 0, upserted: 0 };
 
   const courseIds = [...new Set(list.map((e) => e.course_id).filter(Boolean))];
-  const { data: courses } = await supabase
+  const learning = getLearningAdminClient();
+  const { data: courses } = await learning
     .from('myuni_courses')
     .select('id, title')
     .in('id', courseIds);
@@ -370,7 +372,7 @@ async function syncCourseAchievementCandidates(): Promise<{
 
     const courseName =
       courseTitle.get(enr.course_id) || `Kurs ${String(enr.course_id).slice(0, 8)}`;
-    const eligibleAt = enr.updated_at || enr.enrolled_at || nowIso;
+    const eligibleAt = enr.enrolled_at || nowIso;
 
     rows.push({
       kind: 'course_achievement',

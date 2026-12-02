@@ -94,6 +94,49 @@ async function linkEventCertificateToUser(
   if (error) throw new Error(error.message);
 }
 
+async function linkCourseCertificateToUser(
+  supabase: ReturnType<typeof getCertificatesServiceSupabase>,
+  input: EventCertificateLinkInput
+) {
+  if (input.row.kind !== 'course_achievement' || !input.row.course_id) return;
+
+  const { data: enrollment, error: enrollmentError } = await supabase
+    .from('myuni_enrollments')
+    .select('user_id')
+    .eq('id', input.row.source_id)
+    .eq('course_id', input.row.course_id)
+    .maybeSingle();
+  if (enrollmentError) throw new Error(enrollmentError.message);
+  if (!enrollment?.user_id) return;
+
+  const now = new Date().toISOString();
+  const { error } = await supabase.from('myuni_certificates').upsert(
+    {
+      certificate_number: input.certificateNumber,
+      user_id: enrollment.user_id,
+      course_id: input.row.course_id,
+      student_full_name: input.row.recipient_name,
+      course_name: input.row.course_name || 'Kurs',
+      instructor_name: input.instructor,
+      course_duration: input.duration,
+      organization_name: input.organizationName,
+      organization_description: '',
+      instructor_bio: '',
+      issue_date: now,
+      certificate_url: input.certificateUrl,
+      certificate_metadata: {
+        source: 'uniboard_issuance',
+        source_id: input.row.source_id,
+        public_certificate_id: input.certificateId,
+      },
+      is_active: true,
+      updated_at: now,
+    },
+    { onConflict: 'user_id,course_id' }
+  );
+  if (error) throw new Error(error.message);
+}
+
 function formatIssueDateForDb(): string {
   // certificates.issuedate — create sayfası ile aynı (YYYY-MM-DD); görüntüleme renderer'da locale ile yapılır
   return new Date().toISOString().split('T')[0];
@@ -115,7 +158,9 @@ export async function issueCertificatesFromQueue(
 
   const { data: rows, error } = await supabase
     .from(CERTIFICATE_ISSUANCE_TABLE)
-    .select('*')
+    .select(
+      'id,created_at,updated_at,kind,status,eligible_at,recipient_name,recipient_email,source_type,source_id,event_id,event_name,course_id,course_name,order_id,certificate_title,locale,issued_certificate_id,issued_certificatenumber,issued_at,email_sent_at,error'
+    )
     .in('id', queueIds)
     .in('status', ['ready', 'pending', 'failed']);
 
@@ -265,6 +310,16 @@ export async function issueCertificatesFromQueue(
 
       const sourceSubmission = applicationsById.get(row.source_id) || {};
       await linkEventCertificateToUser(supabase, {
+        row,
+        submission: sourceSubmission,
+        certificateId,
+        certificateNumber: certificatenumber,
+        certificateUrl: publicUrl,
+        organizationName: org.name || params.organizationSlug,
+        instructor: params.instructor?.trim() || '',
+        duration: params.duration?.trim() || '',
+      });
+      await linkCourseCertificateToUser(supabase, {
         row,
         submission: sourceSubmission,
         certificateId,
