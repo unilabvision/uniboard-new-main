@@ -2,7 +2,9 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { useParams } from 'next/navigation';
-import { FileSpreadsheet, Link2, RefreshCw, ShieldCheck } from 'lucide-react';
+import { FileSpreadsheet, Link2, QrCode, RefreshCw, ShieldCheck } from 'lucide-react';
+import QRCode from 'qrcode';
+import { normalizeCertificateQrUrl } from '@/app/lib/certificates/qrLinks';
 
 type Organization = { id: number; slug: string; name: string };
 type PreviewRow = {
@@ -30,6 +32,10 @@ export default function CertificateQrLinksPage() {
   const [organizationSlug, setOrganizationSlug] = useState('');
   const [courseName, setCourseName] = useState('');
   const [file, setFile] = useState<File | null>(null);
+  const [certificateNumber, setCertificateNumber] = useState('');
+  const [targetUrl, setTargetUrl] = useState('');
+  const [qrLabel, setQrLabel] = useState('');
+  const [qrDataUrl, setQrDataUrl] = useState('');
   const [preview, setPreview] = useState<PreviewResult | null>(null);
   const [loading, setLoading] = useState(false);
   const [applying, setApplying] = useState(false);
@@ -54,6 +60,66 @@ export default function CertificateQrLinksPage() {
     () => preview?.rows.filter((row) => row.status === 'ready') || [],
     [preview]
   );
+
+  const normalizedTargetUrl = useMemo(() => normalizeCertificateQrUrl(targetUrl), [targetUrl]);
+
+  useEffect(() => {
+    let active = true;
+    if (!normalizedTargetUrl) {
+      setQrDataUrl('');
+      return;
+    }
+    QRCode.toDataURL(normalizedTargetUrl, {
+      width: 240,
+      margin: 2,
+      errorCorrectionLevel: 'M',
+      color: { dark: '#111111', light: '#ffffff' },
+    })
+      .then((dataUrl) => {
+        if (active) setQrDataUrl(dataUrl);
+      })
+      .catch(() => {
+        if (active) setQrDataUrl('');
+      });
+    return () => {
+      active = false;
+    };
+  }, [normalizedTargetUrl]);
+
+  const createSinglePreview = async () => {
+    if (!organizationSlug || !courseName.trim() || !certificateNumber.trim() || !normalizedTargetUrl) {
+      setError(
+        isEn
+          ? 'Select an organization and course, then enter a certificate number and a valid HTTPS link.'
+          : 'Kurum ve kurs seçin; ardından sertifika numarası ile geçerli bir HTTPS bağlantısı girin.'
+      );
+      return;
+    }
+    setLoading(true);
+    setError(null);
+    setMessage(null);
+    setPreview(null);
+    try {
+      const response = await fetch('/api/certificates/qr-links/preview', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          organizationSlug,
+          courseName: courseName.trim(),
+          certificateNumber: certificateNumber.trim(),
+          targetUrl: normalizedTargetUrl,
+          label: qrLabel.trim(),
+        }),
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(payload.error || 'Preview failed');
+      setPreview(payload as PreviewResult);
+    } catch (previewError) {
+      setError(previewError instanceof Error ? previewError.message : 'Preview failed');
+    } finally {
+      setLoading(false);
+    }
+  };
 
   const createPreview = async () => {
     if (!file || !organizationSlug || !courseName.trim()) {
@@ -115,6 +181,9 @@ export default function CertificateQrLinksPage() {
       );
       setPreview(null);
       setFile(null);
+      setCertificateNumber('');
+      setTargetUrl('');
+      setQrLabel('');
     } catch (applyError) {
       setError(applyError instanceof Error ? applyError.message : 'Update failed');
     } finally {
@@ -136,8 +205,8 @@ export default function CertificateQrLinksPage() {
           </div>
           <p className="text-neutral-600 dark:text-neutral-400">
             {isEn
-              ? 'Preview Excel mappings first, then update existing certificates without creating or deleting rows.'
-              : 'Excel eşleşmelerini önce önizleyin; yeni satır oluşturmadan veya silmeden mevcut sertifikaları güncelleyin.'}
+              ? 'Add one link manually or import Excel mappings; preview before updating existing certificates.'
+              : 'Tek bağlantıyı manuel ekleyin veya Excel eşleşmelerini içe aktarın; mevcut sertifikaları güncellemeden önce önizleyin.'}
           </p>
         </div>
 
@@ -165,6 +234,79 @@ export default function CertificateQrLinksPage() {
                 className="w-full rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-900 px-3 py-2"
               />
             </label>
+          </div>
+
+          <div className="rounded-xl border border-neutral-200 dark:border-neutral-700 p-5">
+            <div className="flex items-center gap-2 mb-4">
+              <QrCode className="w-5 h-5 text-[#990000]" />
+              <h2 className="font-semibold">{isEn ? 'Add a single QR link' : 'Tek QR bağlantısı ekle'}</h2>
+            </div>
+            <div className="grid grid-cols-1 lg:grid-cols-[1fr_180px] gap-5">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <label className="block">
+                  <span className="block text-sm font-medium mb-2">{isEn ? 'Certificate number' : 'Sertifika numarası'}</span>
+                  <input
+                    value={certificateNumber}
+                    onChange={(event) => { setCertificateNumber(event.target.value); setPreview(null); }}
+                    maxLength={200}
+                    className="w-full rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-900 px-3 py-2"
+                  />
+                </label>
+                <label className="block">
+                  <span className="block text-sm font-medium mb-2">{isEn ? 'QR label (optional)' : 'QR açıklaması (isteğe bağlı)'}</span>
+                  <input
+                    value={qrLabel}
+                    onChange={(event) => { setQrLabel(event.target.value.slice(0, 120)); setPreview(null); }}
+                    maxLength={120}
+                    placeholder={isEn ? 'View project' : 'Projeyi görüntüle'}
+                    className="w-full rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-900 px-3 py-2"
+                  />
+                </label>
+                <label className="block md:col-span-2">
+                  <span className="block text-sm font-medium mb-2">{isEn ? 'HTTPS link' : 'HTTPS bağlantısı'}</span>
+                  <input
+                    type="url"
+                    value={targetUrl}
+                    onChange={(event) => { setTargetUrl(event.target.value); setPreview(null); }}
+                    maxLength={2048}
+                    placeholder="https://example.com/project"
+                    className="w-full rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-900 px-3 py-2"
+                  />
+                  {targetUrl && !normalizedTargetUrl && (
+                    <span className="block mt-1 text-xs text-red-600">
+                      {isEn ? 'Enter a safe HTTPS link.' : 'Güvenli bir HTTPS bağlantısı girin.'}
+                    </span>
+                  )}
+                </label>
+                <div className="md:col-span-2">
+                  <button
+                    type="button"
+                    onClick={createSinglePreview}
+                    disabled={loading || applying || !normalizedTargetUrl}
+                    className="inline-flex items-center px-4 py-2 rounded-lg bg-[#990000] hover:bg-[#7d0000] text-white disabled:opacity-50"
+                  >
+                    {loading ? <RefreshCw className="w-4 h-4 mr-2 animate-spin" /> : <QrCode className="w-4 h-4 mr-2" />}
+                    {isEn ? 'Preview and match certificate' : 'QR önizle ve sertifikayı eşleştir'}
+                  </button>
+                </div>
+              </div>
+              <div className="min-h-44 rounded-lg border border-dashed border-neutral-300 dark:border-neutral-600 bg-neutral-50 dark:bg-neutral-900 flex items-center justify-center p-3">
+                {qrDataUrl ? (
+                  <div className="text-center">
+                    <img src={qrDataUrl} alt={isEn ? 'QR preview' : 'QR önizlemesi'} className="w-36 h-36 mx-auto" />
+                    <p className="mt-2 text-xs text-neutral-500 break-all">{new URL(normalizedTargetUrl!).hostname}</p>
+                  </div>
+                ) : (
+                  <p className="text-center text-sm text-neutral-500">{isEn ? 'QR preview appears here' : 'QR önizlemesi burada görünür'}</p>
+                )}
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-3 text-xs uppercase tracking-wide text-neutral-400">
+            <span className="h-px flex-1 bg-neutral-200 dark:bg-neutral-700" />
+            {isEn ? 'Bulk import' : 'Toplu içe aktarma'}
+            <span className="h-px flex-1 bg-neutral-200 dark:bg-neutral-700" />
           </div>
 
           <label className="block">
