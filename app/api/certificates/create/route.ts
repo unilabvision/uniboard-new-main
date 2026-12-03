@@ -6,10 +6,19 @@ import {
 } from '@/app/lib/certificates/issuance';
 import { resolveCertificateOrganizationSlugs } from '@/app/lib/certificates/organizationScope';
 import { getLearningAdminClient } from '@/app/lib/supabase/adminDatabases.server';
+import {
+  normalizeCertificateQrLabel,
+  normalizeCertificateQrUrl,
+} from '@/app/lib/certificates/qrLinks';
 
 const MAX_RECIPIENTS = 500;
 
-type RecipientInput = { name?: unknown; email?: unknown };
+type RecipientInput = {
+  name?: unknown;
+  email?: unknown;
+  qrTargetUrl?: unknown;
+  qrScanText?: unknown;
+};
 type CertificateFields = {
   coursename?: unknown;
   issuedate?: unknown;
@@ -64,10 +73,25 @@ export async function POST(request: NextRequest) {
   }
 
   const recipients = rawRecipients
-    .map((recipient) => ({ name: text(recipient.name, 200), email: email(recipient.email) }))
+    .map((recipient) => ({
+      name: text(recipient.name, 200),
+      email: email(recipient.email),
+      qrTargetUrl:
+        typeof recipient.qrTargetUrl === 'string' && recipient.qrTargetUrl.trim()
+          ? normalizeCertificateQrUrl(recipient.qrTargetUrl)
+          : null,
+      qrScanText: normalizeCertificateQrLabel(recipient.qrScanText),
+      hadQrTarget: typeof recipient.qrTargetUrl === 'string' && Boolean(recipient.qrTargetUrl.trim()),
+    }))
     .filter((recipient) => recipient.name.length > 0);
   if (recipients.length !== rawRecipients.length) {
     return NextResponse.json({ error: 'Every recipient must have a name' }, { status: 400 });
+  }
+  if (recipients.some((recipient) => recipient.hadQrTarget && !recipient.qrTargetUrl)) {
+    return NextResponse.json(
+      { error: 'Every QR target must be a valid HTTPS URL without credentials' },
+      { status: 400 }
+    );
   }
   const recipientEmails = recipients
     .map((recipient) => recipient.email)
@@ -143,6 +167,8 @@ export async function POST(request: NextRequest) {
       total_hours_label: text(fields.total_hours_label, 100),
       completion_text: text(fields.completion_text, 500),
       skills_label: text(fields.skills_label, 100),
+      qr_target_url: recipient.qrTargetUrl,
+      qr_scan_text: recipient.qrScanText || null,
       description,
       organization_slug: organizationSlug,
       template_id: templateId,

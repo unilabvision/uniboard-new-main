@@ -7,6 +7,7 @@ import {
   balancedMetaLayout,
   DEFAULT_DESIGN_SETTINGS,
 } from './certificateCanvasRenderer';
+import { drawCertificateQrCode } from './certificateQrRenderer';
 
 interface Certificate extends CertificateRenderData {
   id: number;
@@ -160,6 +161,12 @@ export const generateCertificateWithTemplate = async (
     };
 
     renderCertificateFields(ctx, renderData, designSettings, canvas.width, canvas.height);
+    try {
+      await drawCertificateQrCode(ctx, renderData, designSettings, canvas.width, canvas.height);
+    } catch (qrError) {
+      // QR failure must not make the underlying certificate unavailable.
+      console.error('Sertifika QR kodu oluşturulamadı:', qrError);
+    }
   } catch (error) {
     console.error('Sertifika şablonu yüklenemedi:', error);
 

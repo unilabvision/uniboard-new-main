@@ -2,7 +2,7 @@ import * as XLSX from 'xlsx';
 
 export interface ParsedExcelData {
   success: boolean;
-  data?: any[][];
+  data?: unknown[][];
   headers?: string[];
   error?: string;
   rowCount?: number;
@@ -13,6 +13,13 @@ export interface ExcelParseOptions {
   maxRows?: number;
   skipEmptyRows?: boolean;
   trimValues?: boolean;
+}
+
+export interface CertificateRecipientRow {
+  name: string;
+  email?: string;
+  qrTargetUrl?: string;
+  qrScanText?: string;
 }
 
 export class ExcelParser {
@@ -59,7 +66,7 @@ export class ExcelParser {
         header: 1,
         defval: '',
         raw: false
-      }) as any[][];
+      }) as unknown[][];
 
       if (!jsonData || jsonData.length === 0) {
         return {
@@ -166,7 +173,7 @@ export class ExcelParser {
       }
       
       // CSV satırlarını parse et (virgül veya noktalı virgül ile ayrılmış)
-      const data: any[][] = [];
+      const data: unknown[][] = [];
       const delimiter = lines[0]?.includes(';') ? ';' : ',';
       
       for (const line of lines) {
@@ -268,7 +275,7 @@ export class ExcelParser {
   /**
    * Belirli bir kolondan değerleri çıkarır ve temizler
    */
-  static extractColumnValues(data: any[][], columnIndex: number, skipHeader = true): string[] {
+  static extractColumnValues(data: unknown[][], columnIndex: number, skipHeader = true): string[] {
     try {
       const startRow = skipHeader ? 1 : 0;
       const values: string[] = [];
@@ -313,7 +320,7 @@ export class ExcelParser {
   /**
    * İsim kolonunu otomatik olarak tespit eder
    */
-  static detectNameColumn(data: any[][]): number {
+  static detectNameColumn(data: unknown[][]): number {
     if (!data || data.length < 2) return 0;
 
     const headers = data[0];
@@ -385,7 +392,7 @@ export class ExcelParser {
   /**
    * Email kolonunu otomatik olarak tespit eder
    */
-  static detectEmailColumn(data: any[][]): number | null {
+  static detectEmailColumn(data: unknown[][]): number | null {
     if (!data || data.length < 2) return null;
 
     const headers = data[0];
@@ -416,6 +423,31 @@ export class ExcelParser {
     return null;
   }
 
+  static detectQrUrlColumn(data: unknown[][]): number | null {
+    if (!data || data.length < 2) return null;
+    const keywords = [
+      'qr bağlantısı', 'qr baglantisi', 'qr link', 'qr url', 'bağlantı', 'baglanti',
+      'link', 'url', 'github', 'github url', 'repo', 'repository'
+    ];
+    const headers = data[0] || [];
+    for (let index = 0; index < headers.length; index++) {
+      const header = String(headers[index] || '').toLocaleLowerCase('tr-TR').trim();
+      if (keywords.some((keyword) => header === keyword || header.includes(keyword))) return index;
+    }
+    return null;
+  }
+
+  static detectQrLabelColumn(data: unknown[][]): number | null {
+    if (!data || data.length < 2) return null;
+    const keywords = ['qr açıklaması', 'qr aciklamasi', 'qr etiketi', 'qr label', 'link açıklaması'];
+    const headers = data[0] || [];
+    for (let index = 0; index < headers.length; index++) {
+      const header = String(headers[index] || '').toLocaleLowerCase('tr-TR').trim();
+      if (keywords.some((keyword) => header === keyword || header.includes(keyword))) return index;
+    }
+    return null;
+  }
+
   static normalizeEmail(value: unknown): string | undefined {
     const email = String(value ?? '').trim().toLowerCase();
     if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
@@ -428,18 +460,20 @@ export class ExcelParser {
    * İsim ve e-posta sütunlarından alıcı listesi oluşturur
    */
   static buildRecipientsWithEmails(
-    data: any[][],
+    data: unknown[][],
     options: {
       nameColumn?: number;
       firstNameColumn?: number;
       lastNameColumn?: number;
       emailColumn?: number | null;
+      qrUrlColumn?: number | null;
+      qrLabelColumn?: number | null;
     }
-  ): Array<{ name: string; email?: string }> {
+  ): CertificateRecipientRow[] {
     if (!data || data.length < 2) return [];
 
-    const { nameColumn, firstNameColumn, lastNameColumn, emailColumn } = options;
-    const recipients: Array<{ name: string; email?: string }> = [];
+    const { nameColumn, firstNameColumn, lastNameColumn, emailColumn, qrUrlColumn, qrLabelColumn } = options;
+    const recipients: CertificateRecipientRow[] = [];
 
     for (let i = 1; i < data.length; i++) {
       const row = data[i];
@@ -461,7 +495,19 @@ export class ExcelParser {
           ? this.normalizeEmail(row[emailColumn])
           : undefined;
 
-      recipients.push({ name, email });
+      const rawQrUrl =
+        qrUrlColumn !== undefined && qrUrlColumn !== null
+          ? String(row[qrUrlColumn] || '').trim()
+          : '';
+      // Preserve the raw value here. The authenticated server API performs the
+      // authoritative HTTPS validation and rejects the entire batch atomically.
+      const qrTargetUrl = rawQrUrl || undefined;
+      const qrScanText =
+        qrLabelColumn !== undefined && qrLabelColumn !== null
+          ? String(row[qrLabelColumn] || '').trim().slice(0, 120) || undefined
+          : undefined;
+
+      recipients.push({ name, email, qrTargetUrl, qrScanText });
     }
 
     return recipients;
@@ -470,7 +516,7 @@ export class ExcelParser {
   /**
    * Excel verilerini validasyondan geçirir
    */
-  static validateData(data: any[][]): {
+  static validateData(data: unknown[][]): {
     isValid: boolean;
     issues: string[];
     warnings: string[];
@@ -590,7 +636,7 @@ export class ExcelParser {
   /**
    * Demo Excel verisi oluşturur (test için)
    */
-  static createDemoData(): any[][] {
+  static createDemoData(): unknown[][] {
     return [
       ['Ad Soyad', 'E-posta', 'Departman', 'Pozisyon'],
       ['Ahmet Yılmaz', 'ahmet@example.com', 'IT', 'Yazılım Geliştirici'],

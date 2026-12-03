@@ -163,6 +163,7 @@ export function databaseForTable(table: string): SupabaseDatabase {
 }
 
 const RPC_DATABASES: Readonly<Record<string, SupabaseDatabase>> = {
+  apply_certificate_qr_links: 'identity',
   get_course_rating_summary: 'learning',
   get_public_campaign: 'identity',
   match_case_result_with_user: 'learning',

@@ -1,7 +1,39 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireCertificatesCapability } from '@/app/lib/certificates/access';
+import {
+  requireCertificatesCapability,
+  requireCertificatesModuleUser,
+} from '@/app/lib/certificates/access';
+import { resolveCertificateOrganizationSlugs } from '@/app/lib/certificates/organizationScope';
 
 type RouteContext = { params: Promise<{ id: string }> };
+
+export async function GET(_request: NextRequest, context: RouteContext) {
+  const authResult = await requireCertificatesModuleUser();
+  if (authResult.error || !authResult.supabase) {
+    return NextResponse.json({ error: authResult.error }, { status: authResult.status });
+  }
+
+  const { id: idParam } = await context.params;
+  const templateId = Number(idParam);
+  if (!Number.isSafeInteger(templateId) || templateId <= 0) {
+    return NextResponse.json({ error: 'Invalid template id' }, { status: 400 });
+  }
+
+  const allowedSlugs = await resolveCertificateOrganizationSlugs({
+    supabase: authResult.supabase,
+    clerkUserId: authResult.userId,
+    isSuperAdmin: authResult.isSuperAdmin,
+  });
+  let query = authResult.supabase
+    .from('certificate_templates')
+    .select('id,name,description,background_image,organization_slug,is_default,created_at,updated_at,design_settings')
+    .eq('id', templateId);
+  if (allowedSlugs) query = query.in('organization_slug', allowedSlugs);
+  const { data, error } = await query.maybeSingle();
+  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  if (!data) return NextResponse.json({ error: 'Template not found' }, { status: 404 });
+  return NextResponse.json({ template: data });
+}
 
 export async function PATCH(request: NextRequest, context: RouteContext) {
   const authResult = await requireCertificatesCapability('templates');
@@ -36,11 +68,18 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
       is_default?: boolean;
     };
 
-    const { data: existing, error: existingError } = await authResult.supabase
+    const allowedSlugs = await resolveCertificateOrganizationSlugs({
+      supabase: authResult.supabase,
+      clerkUserId: authResult.userId,
+      isSuperAdmin: authResult.isSuperAdmin,
+    });
+
+    let existingQuery = authResult.supabase
       .from('certificate_templates')
       .select('id, organization_slug, is_default')
-      .eq('id', templateId)
-      .single();
+      .eq('id', templateId);
+    if (allowedSlugs) existingQuery = existingQuery.in('organization_slug', allowedSlugs);
+    const { data: existing, error: existingError } = await existingQuery.maybeSingle();
 
     if (existingError || !existing) {
       return NextResponse.json({ error: 'Template not found' }, { status: 404 });
@@ -50,6 +89,9 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
       typeof organization_slug === 'string' && organization_slug.trim()
         ? organization_slug.trim()
         : existing.organization_slug;
+    if (allowedSlugs && !allowedSlugs.includes(nextOrgSlug)) {
+      return NextResponse.json({ error: 'Forbidden organization' }, { status: 403 });
+    }
 
     const updateData: Record<string, unknown> = {
       updated_at: new Date().toISOString(),
@@ -139,13 +181,24 @@ export async function DELETE(_request: NextRequest, context: RouteContext) {
     return NextResponse.json({ error: 'Invalid template id' }, { status: 400 });
   }
 
-  const { error } = await authResult.supabase
+  const allowedSlugs = await resolveCertificateOrganizationSlugs({
+    supabase: authResult.supabase,
+    clerkUserId: authResult.userId,
+    isSuperAdmin: authResult.isSuperAdmin,
+  });
+  let query = authResult.supabase
     .from('certificate_templates')
     .delete()
     .eq('id', templateId);
+  if (allowedSlugs) query = query.in('organization_slug', allowedSlugs);
+  const { data, error } = await query.select('id');
 
   if (error) {
     return NextResponse.json({ error: error.message }, { status: 500 });
+  }
+
+  if (!data?.length) {
+    return NextResponse.json({ error: 'Template not found' }, { status: 404 });
   }
 
   return NextResponse.json({ success: true });

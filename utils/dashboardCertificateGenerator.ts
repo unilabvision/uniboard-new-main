@@ -1,4 +1,3 @@
-import { certificatesSupabase as supabase } from '@/app/_services/certificatesSupabaseClient';
 import {
   CertificateRenderData,
   loadBackgroundImage,
@@ -6,6 +5,7 @@ import {
   renderCertificateFields,
   TemplateDesignSettings,
 } from './certificateCanvasRenderer';
+import { drawCertificateQrCode } from './certificateQrRenderer';
 
 interface CertificateTemplate {
   id: number;
@@ -18,6 +18,12 @@ interface CertificateTemplate {
   created_at: string;
   updated_at: string;
 }
+
+type CertificateTemplatePreviewInput = Partial<
+  Omit<CertificateTemplate, 'design_settings'>
+> & {
+  design_settings?: unknown;
+};
 
 interface Certificate extends CertificateRenderData {
   id: number;
@@ -68,24 +74,22 @@ export const getCertificateTemplate = async (
   templateId?: number
 ): Promise<CertificateTemplate | null> => {
   try {
-    let query = supabase
-      .from('certificate_templates')
-      .select('*')
-      .eq('organization_slug', organizationSlug);
-
-    if (templateId) {
-      query = query.eq('id', templateId);
-    } else {
-      query = query.eq('is_default', true);
-    }
-
-    const { data, error } = await query.single();
-    if (error) {
-      console.error('Template bulunamadı:', error);
-      return null;
-    }
-
-    return data;
+    const response = await fetch(
+      templateId
+        ? `/api/certificates/templates/${templateId}`
+        : '/api/certificates/templates',
+      { cache: 'no-store' }
+    );
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) return null;
+    if (templateId) return (payload.template as CertificateTemplate) || null;
+    const templates = (payload.templates || []) as CertificateTemplate[];
+    return (
+      templates.find(
+        (template) =>
+          template.organization_slug === organizationSlug && template.is_default
+      ) || null
+    );
   } catch (error) {
     console.error('Template getirme hatası:', error);
     return null;
@@ -114,6 +118,11 @@ export const generateDashboardPreviewCanvas = async (
     const backgroundImg = await loadBackgroundImage(template.background_image);
     ctx.drawImage(backgroundImg, 0, 0, previewWidth, previewHeight);
     renderCertificateFields(ctx, data, designSettings, canvas.width, canvas.height);
+    try {
+      await drawCertificateQrCode(ctx, data, designSettings, canvas.width, canvas.height);
+    } catch (qrError) {
+      console.error('Dashboard QR önizlemesi oluşturulamadı:', qrError);
+    }
   } catch (error) {
     console.error('Dashboard preview sertifika oluşturma hatası:', error);
 
@@ -158,11 +167,13 @@ export const generateSampleCertificateData = (language: string = 'tr'): Certific
         ? 'This is a longer sample description for preview purposes only, written so the text stretches clearly from left to right across the certificate canvas. The actual certificate content will be different and may include program details, achievements, and completion notes.'
         : 'Bu sadece önizleme amaçlı, sertifika üzerinde soldan sağa uzayan uzun bir örnek açıklamadır. Gerçek sertifika içeriği farklı olacak; program detayları, kazanımlar ve tamamlanma notları burada yer alabilir.',
     duration: language === 'en' ? '40 hours' : '40 saat',
+    qr_target_url: 'https://example.com/certificate-resource',
+    qr_scan_text: language === 'en' ? 'Scan to view the link' : 'Bağlantıyı görüntülemek için tarayın',
   };
 };
 
 export const generateDashboardCertificatePreview = async (
-  templateData: any,
+  templateData: CertificateTemplatePreviewInput,
   previewWidth: number = 1200,
   previewHeight: number = 850,
   language: string = 'tr'
@@ -176,7 +187,7 @@ export const generateDashboardCertificatePreview = async (
       background_image: templateData.background_image || '',
       organization_slug: templateData.organization_slug || 'default',
       is_default: templateData.is_default || false,
-      design_settings: templateData.design_settings || '{}',
+      design_settings: parseDesignSettings(templateData.design_settings),
       created_at: templateData.created_at || new Date().toISOString(),
       updated_at: templateData.updated_at || new Date().toISOString(),
     };

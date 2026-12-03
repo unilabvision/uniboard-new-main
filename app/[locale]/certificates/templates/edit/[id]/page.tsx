@@ -11,7 +11,6 @@ import { useUser } from '@clerk/nextjs';
 import { useParams } from 'next/navigation';
 import FileUpload from '@/app/components/ui/FileUpload';
 import { uploadFileToSupabase, validateFile } from '@/app/_services/fileUploadService';
-import { certificatesSupabase as supabase } from '@/app/_services/certificatesSupabaseClient';
 import { getCertificateOrganizationSlugs } from '@/app/_services/organizationAccessService';
 import { useUserModules } from '@/app/hooks/useUserModules';
 import { useLiveCertificatePreview } from '@/app/hooks/useLiveCertificatePreview';
@@ -19,6 +18,7 @@ import {
   isLegacyScatteredMetaLayout,
   balancedMetaLayout,
 } from '@/utils/certificateCanvasRenderer';
+import CertificateQrLayoutControls from '@/app/components/certificates/CertificateQrLayoutControls';
 
 // Types
 interface Organization {
@@ -95,6 +95,7 @@ interface CertificateTemplate {
       signature_position: { x: number; y: number; enabled?: boolean; align?: 'left' | 'center' | 'right'; x_manual?: number; y_manual?: number };
       course_name_position: { x: number; y: number; enabled?: boolean; align?: 'left' | 'center' | 'right'; x_manual?: number; y_manual?: number };
       duration_position?: { x: number; y: number; enabled?: boolean; align?: 'left' | 'center' | 'right'; x_manual?: number; y_manual?: number };
+      qr_code_position?: { x: number; y: number; enabled?: boolean; align?: 'left' | 'center' | 'right'; x_manual?: number; y_manual?: number; size?: number; show_label?: boolean; show_hostname?: boolean };
     };
   };
 }
@@ -153,6 +154,7 @@ interface TemplateFormData {
       signature_position: { x: number; y: number; enabled?: boolean; align?: 'left' | 'center' | 'right'; x_manual?: number; y_manual?: number };
       course_name_position: { x: number; y: number; enabled?: boolean; align?: 'left' | 'center' | 'right'; x_manual?: number; y_manual?: number };
       duration_position: { x: number; y: number; enabled?: boolean; align?: 'left' | 'center' | 'right'; x_manual?: number; y_manual?: number };
+      qr_code_position: { x: number; y: number; enabled?: boolean; align?: 'left' | 'center' | 'right'; x_manual?: number; y_manual?: number; size?: number; show_label?: boolean; show_hostname?: boolean };
     };
   };
 }
@@ -409,6 +411,7 @@ export default function EditTemplatePage() {
         name_position: { x: 50, y: 40, enabled: true, align: 'center', x_manual: 50, y_manual: 40 },
         description_position: { x: 12, y: 54, enabled: true, align: 'left', x_manual: 12, y_manual: 54 },
         course_name_position: { x: 50, y: 45, enabled: true, align: 'center', x_manual: 50, y_manual: 45 },
+        qr_code_position: { x: 90, y: 74, enabled: true, align: 'center', x_manual: 90, y_manual: 74, size: 10, show_label: true, show_hostname: true },
         ...balancedMetaLayout(),
       }
     }
@@ -527,35 +530,36 @@ export default function EditTemplatePage() {
   // Fetch template and organizations
   useEffect(() => {
     const fetchData = async () => {
-      if (!currentUser?.organizationSlugs?.length || !templateId) {
+      if (!currentUser || !templateId) {
         setLoading(false);
         return;
       }
       
       try {
-        // Fetch template
-        const { data: templateData, error: templateError } = await supabase
-          .from('certificate_templates')
-          .select('id,name,description,background_image,organization_slug,is_default,created_at,updated_at,design_settings')
-          .eq('id', templateId)
-          .single();
-        
-        if (templateError) {
-          throw new Error(t.templateNotFound);
+        const [templateResponse, organizationsResponse] = await Promise.all([
+          fetch(`/api/certificates/templates/${encodeURIComponent(templateId)}`, { cache: 'no-store' }),
+          fetch('/api/certificates/organizations', { cache: 'no-store' }),
+        ]);
+        const templatePayload = await templateResponse.json().catch(() => ({}));
+        const organizationsPayload = await organizationsResponse.json().catch(() => ({}));
+        if (!templateResponse.ok) {
+          throw new Error(templateResponse.status === 404 ? t.templateNotFound : templatePayload.error || t.unauthorized);
         }
-        
-        // Check if user has access to this template's organization
-        if (!currentUser.organizationSlugs.includes(templateData.organization_slug)) {
-          throw new Error(t.unauthorized);
+        if (!organizationsResponse.ok) {
+          throw new Error(organizationsPayload.error || t.unauthorized);
         }
+        const templateData = templatePayload.template as CertificateTemplate;
         
         setTemplate(templateData);
         
         // Set form data from template
-        let existingDesignSettings = templateData.design_settings || {};
-        if (typeof existingDesignSettings === 'string') {
+        let existingDesignSettings: Partial<TemplateFormData['design_settings']> =
+          (templateData.design_settings || {}) as Partial<TemplateFormData['design_settings']>;
+        if (typeof (templateData.design_settings as unknown) === 'string') {
           try {
-            existingDesignSettings = JSON.parse(existingDesignSettings);
+            existingDesignSettings = JSON.parse(
+              templateData.design_settings as unknown as string
+            ) as Partial<TemplateFormData['design_settings']>;
           } catch {
             existingDesignSettings = {};
           }
@@ -565,10 +569,13 @@ export default function EditTemplatePage() {
           name_position: { x: 50, y: 40, enabled: true, align: 'center' as const, x_manual: 50, y_manual: 40 },
           description_position: { x: 12, y: 54, enabled: true, align: 'left' as const, x_manual: 12, y_manual: 54 },
           course_name_position: { x: 50, y: 45, enabled: true, align: 'center' as const, x_manual: 50, y_manual: 45 },
+          qr_code_position: { x: 90, y: 74, enabled: true, align: 'center' as const, x_manual: 90, y_manual: 74, size: 10, show_label: true, show_hostname: true },
           ...balancedMetaLayout(),
         };
 
-        const existingLayout = existingDesignSettings.layout || {};
+        const existingLayout = (existingDesignSettings.layout || {}) as Partial<
+          TemplateFormData['design_settings']['layout']
+        >;
         const metaDefaults = isLegacyScatteredMetaLayout(existingLayout)
           ? balancedMetaLayout()
           : null;
@@ -667,6 +674,17 @@ export default function EditTemplatePage() {
             align: existingLayout.duration_position?.align ?? 'left',
             x_manual: existingLayout.duration_position?.x_manual ?? existingLayout.duration_position?.x ?? defaultLayout.duration_position.x,
             y_manual: existingLayout.duration_position?.y_manual ?? existingLayout.duration_position?.y ?? defaultLayout.duration_position.y
+          },
+          qr_code_position: {
+            x: existingLayout.qr_code_position?.x ?? defaultLayout.qr_code_position.x,
+            y: existingLayout.qr_code_position?.y ?? defaultLayout.qr_code_position.y,
+            enabled: existingLayout.qr_code_position?.enabled ?? true,
+            align: existingLayout.qr_code_position?.align ?? 'center',
+            x_manual: existingLayout.qr_code_position?.x_manual ?? existingLayout.qr_code_position?.x ?? defaultLayout.qr_code_position.x,
+            y_manual: existingLayout.qr_code_position?.y_manual ?? existingLayout.qr_code_position?.y ?? defaultLayout.qr_code_position.y,
+            size: existingLayout.qr_code_position?.size ?? 10,
+            show_label: existingLayout.qr_code_position?.show_label ?? true,
+            show_hostname: existingLayout.qr_code_position?.show_hostname ?? true,
           }
         };
 
@@ -721,17 +739,7 @@ export default function EditTemplatePage() {
           }
         });
         
-        // Fetch organizations
-        const { data: orgsData, error: orgsError } = await supabase
-          .from('organizations')
-          .select('id,slug,name,description,logo,primary_color,secondary_color,abbreviation')
-          .in('slug', currentUser.organizationSlugs);
-        
-        if (orgsError) {
-          throw orgsError;
-        }
-        
-        setOrganizations(orgsData || []);
+        setOrganizations(organizationsPayload.organizations || []);
         
       } catch (error: unknown) {
         console.error('Error fetching data:', error);
@@ -874,6 +882,7 @@ export default function EditTemplatePage() {
           name_position: { x: 50, y: 40, enabled: true, align: 'center', x_manual: 50, y_manual: 40 },
           description_position: { x: 12, y: 54, enabled: true, align: 'left', x_manual: 12, y_manual: 54 },
           course_name_position: { x: 50, y: 45, enabled: true, align: 'center', x_manual: 50, y_manual: 45 },
+          qr_code_position: { x: 90, y: 74, enabled: true, align: 'center', x_manual: 90, y_manual: 74, size: 10, show_label: true, show_hostname: true },
           ...balancedMetaLayout(),
         }
       }
@@ -3454,6 +3463,18 @@ export default function EditTemplatePage() {
                 </div>
               </div>
             </div>
+
+            <CertificateQrLayoutControls
+              locale={locale}
+              value={formData.design_settings.layout.qr_code_position}
+              onChange={(qrCodePosition) => setFormData((prev) => ({
+                ...prev,
+                design_settings: {
+                  ...prev.design_settings,
+                  layout: { ...prev.design_settings.layout, qr_code_position: qrCodePosition },
+                },
+              }))}
+            />
 
             {/* Action Buttons */}
             <div className="flex space-x-4">

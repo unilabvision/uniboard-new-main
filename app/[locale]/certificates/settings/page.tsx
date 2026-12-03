@@ -9,8 +9,6 @@ import {
 import Link from 'next/link';
 import Image from 'next/image';
 import { useUser } from '@clerk/nextjs';
-import { certificatesSupabase as supabase } from '@/app/_services/certificatesSupabaseClient';
-import { getCertificateOrganizationSlugs, organizationSlugFromJoin } from '@/app/_services/organizationAccessService';
 import { useUserModules } from '@/app/hooks/useUserModules';
 
 // Types
@@ -604,7 +602,7 @@ export default function OrganizationSettingsPage() {
   
   // Clerk user hook
   const { user: clerkUser, isLoaded } = useUser();
-  const { isSuperAdmin, loading: modulesLoading } = useUserModules();
+  const { isSuperAdmin, memberships, loading: modulesLoading } = useUserModules();
   const locale = 'tr'; // You can get this from params or context
   const t = texts[locale] || texts.tr;
 
@@ -615,55 +613,24 @@ export default function OrganizationSettingsPage() {
       try {
         setLoading(true);
 
-        const orgSlugs = await getCertificateOrganizationSlugs(clerkUser.id, isSuperAdmin);
+        const certificateMembership = memberships.find(
+          (membership) => membership.moduleKey === 'certificates'
+        );
+        const canManage =
+          isSuperAdmin ||
+          certificateMembership?.capabilities?.includes('settings') === true ||
+          (certificateMembership?.capabilities == null &&
+            certificateMembership?.accessLevel !== 'viewer');
+        setIsAdmin(canManage);
 
-        if (isSuperAdmin) {
-          setUserRoles({});
-          setIsAdmin(true);
-        } else {
-          const { data: accessData, error: accessError } = await supabase
-            .from('user_module_access')
-            .select('organization_role, organizations:organization_id (slug)')
-            .eq('clerk_user_id', clerkUser.id)
-            .eq('module_key', 'certificates')
-            .eq('is_enabled', true);
-
-          if (accessError) {
-            throw accessError;
-          }
-
-          const roles: Record<string, string> = {};
-          let userIsAdmin = false;
-
-          accessData?.forEach((item) => {
-            const slug = organizationSlugFromJoin(item.organizations);
-            if (slug) {
-              roles[slug] = item.organization_role || 'member';
-              if (item.organization_role === 'admin') {
-                userIsAdmin = true;
-              }
-            }
-          });
-
-          setUserRoles(roles);
-          setIsAdmin(userIsAdmin);
-        }
-
-        if (orgSlugs.length === 0) {
-          setOrganizations([]);
-          setLoading(false);
-          return;
-        }
-
-        const { data, error } = await supabase
-          .from('organizations')
-          .select('id,slug,name,description,logo,website,primary_color,secondary_color,created_at,updated_at')
-          .in('slug', orgSlugs)
-          .order('name', { ascending: true });
-        
-        if (error) throw error;
-        
-        setOrganizations(data || []);
+        const response = await fetch('/api/certificates/organizations', { cache: 'no-store' });
+        const payload = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(payload.error || t.notifications.error);
+        const data = (payload.organizations || []) as Organization[];
+        setOrganizations(data);
+        setUserRoles(
+          Object.fromEntries(data.map((organization) => [organization.slug, canManage ? 'admin' : 'member']))
+        );
       } catch (error) {
         console.error('Error fetching organizations:', error);
         showToast(t.notifications.error, 'error');
@@ -673,7 +640,7 @@ export default function OrganizationSettingsPage() {
     };
     
     fetchOrganizations();
-  }, [clerkUser, isLoaded, isSuperAdmin, modulesLoading, t.notifications.error]);
+  }, [clerkUser, isLoaded, isSuperAdmin, memberships, modulesLoading, t.notifications.error]);
 
   // Handle form input changes
   const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
@@ -758,52 +725,41 @@ export default function OrganizationSettingsPage() {
         }
       }
       
-      const now = new Date().toISOString();
       const updatedFormData = {
         ...formData,
         logo: logoUrl
       };
       
       if (isEditing && formData.id) {
-        // Update existing organization
-        const { error } = await supabase
-          .from('organizations')
-          .update({
-            ...updatedFormData,
-            updated_at: now
-          })
-          .eq('id', formData.id);
-        
-        if (error) {
-          console.error('Error updating organization:', error);
-          throw error;
-        }
+        const response = await fetch(`/api/certificates/organizations/${formData.id}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(updatedFormData),
+        });
+        const payload = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(payload.error || t.notifications.error);
+        const saved = payload.organization as Organization;
         
         // Update local state
         setOrganizations(prev => 
-          prev.map(org => org.id === formData.id ? { ...updatedFormData, updated_at: now } : org)
+          prev.map(org => org.id === formData.id ? saved : org)
         );
         
         showToast(t.notifications.saved);
       } else {
         // Create new organization
-        const { data, error } = await supabase
-          .from('organizations')
-          .insert([{
-            ...updatedFormData,
-            created_at: now,
-            updated_at: now
-          }])
-          .select();
-        
-        if (error) {
-          console.error('Error creating organization:', error);
-          throw error;
-        }
+        const response = await fetch('/api/certificates/organizations', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(updatedFormData),
+        });
+        const payload = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(payload.error || t.notifications.error);
+        const data = payload.organization as Organization;
         
         // Update local state
-        if (data && data[0]) {
-          setOrganizations(prev => [...prev, data[0]]);
+        if (data) {
+          setOrganizations(prev => [...prev, data]);
         }
         
         showToast(t.notifications.saved);
@@ -833,12 +789,11 @@ export default function OrganizationSettingsPage() {
     try {
       setSubmitting(true);
       
-      const { error } = await supabase
-        .from('organizations')
-        .delete()
-        .eq('id', confirmDelete.id);
-      
-      if (error) throw error;
+      const response = await fetch(`/api/certificates/organizations/${confirmDelete.id}`, {
+        method: 'DELETE',
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(payload.error || t.notifications.error);
       
       // Update local state
       setOrganizations(prev => prev.filter(org => org.id !== confirmDelete.id));
@@ -897,131 +852,26 @@ export default function OrganizationSettingsPage() {
     setLogoFile(file);
   };
 
-  // Upload logo to Supabase storage
+  // Upload through the authenticated certificate API so browser storage RLS
+  // cannot break organization settings.
   const uploadLogo = async () => {
     if (!logoFile || !formData.slug) return null;
-    
+
     try {
       setUploading(true);
-      
-      // First, convert the file to base64 to check if we can read it
-      const reader = new FileReader();
-      const fileBase64Promise = new Promise<string>((resolve, reject) => {
-        reader.onload = () => {
-          resolve(reader.result as string);
-        };
-        reader.onerror = reject;
-        reader.readAsDataURL(logoFile);
+      const body = new FormData();
+      body.append('file', logoFile);
+      body.append('slug', formData.slug);
+      const response = await fetch('/api/certificates/organizations/upload', {
+        method: 'POST',
+        body,
       });
-      
-      // Wait for file to be read as base64
-      const fileBase64 = await fileBase64Promise;
-      
-      // Generate file path with timestamp to prevent duplicates
-      const fileExt = logoFile.name.split('.').pop()?.toLowerCase() || 'png';
-      const fileName = `${formData.slug}-${Date.now()}.${fileExt}`;
-      const filePath = `organization-logos/${formData.slug}/${fileName}`;
-      
-      // Check if bucket exists
-      const { data: buckets, error: bucketsError } = await supabase.storage.listBuckets();
-      
-      if (bucketsError) {
-        console.error('Error listing buckets:', bucketsError);
-        throw new Error('Unable to list storage buckets');
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok || !payload.url) {
+        throw new Error(payload.error || 'Logo yüklenemedi');
       }
-      
-      // Make sure the bucket exists - try with available buckets
-      // Instead of checking for a specific bucket, use the first available bucket or a default
-      const availableBuckets = buckets.map(b => b.name);
-      // Try to use 'unilab' bucket or the first available bucket if it doesn't exist
-      let bucketName = 'unilab';
-      if (!availableBuckets.includes(bucketName) && availableBuckets.length > 0) {
-        bucketName = availableBuckets[0];
-      }
-      
-      // Try direct file upload first (this might be more reliable with certain policies)
-      try {
-        const { error: directError } = await supabase.storage
-          .from(bucketName)
-          .upload(filePath, logoFile, {
-            cacheControl: '3600',
-            upsert: true,
-            contentType: logoFile.type
-          });
-          
-        if (directError) {
-          console.error('Direct upload error:', directError);
-          // If it's a permission issue, log more details
-          if (directError.message && directError.message.includes('permission')) {
-            console.error('This appears to be a permission issue. Make sure the bucket has a policy that allows uploads.');
-          }
-          // Continue to try the blob method below
-        } else {
-          // Create public URL using the proper method
-          const { data: publicUrlData } = supabase.storage
-            .from(bucketName)
-            .getPublicUrl(filePath);
-          
-          const logoUrl = publicUrlData.publicUrl;
-          
-          // Update form data with logo URL
-          setFormData(prev => ({ ...prev, logo: logoUrl }));
-          
-          return logoUrl;
-        }
-        
-      } catch (directUploadError) {
-        console.error('Error in direct upload:', directUploadError);
-      }
-      
-      // If direct upload failed, try with blob method
-      // Use direct file upload from base64 data
-      // First, remove the data:image/xxx;base64, part
-      const base64Data = fileBase64.split(',')[1];
-      const byteCharacters = atob(base64Data);
-      const byteArrays = [];
-      
-      for (let offset = 0; offset < byteCharacters.length; offset += 1024) {
-        const slice = byteCharacters.slice(offset, offset + 1024);
-        const byteNumbers = new Array(slice.length);
-        for (let i = 0; i < slice.length; i++) {
-          byteNumbers[i] = slice.charCodeAt(i);
-        }
-        const byteArray = new Uint8Array(byteNumbers);
-        byteArrays.push(byteArray);
-      }
-      
-      const blob = new Blob(byteArrays, { type: logoFile.type });
-      
-      // Upload the blob
-      const { error } = await supabase.storage
-        .from(bucketName)
-        .upload(filePath, blob, {
-          cacheControl: '3600',
-          upsert: true,
-          contentType: logoFile.type
-        });
-      
-      if (error) {
-        console.error('Supabase upload error details:', JSON.stringify(error));
-        // Check if it's a permission issue
-        if (error.message && (error.message.includes('permission') || error.message.includes('access') || error.message.includes('403'))) {
-          throw new Error(`Upload failed due to permission issue. Please check bucket policies for ${bucketName}`);
-        }
-        throw new Error(`Upload failed: ${error.message || 'Unknown error'}`);
-      }
-      
-      // Create public URL using the proper method
-      const { data: publicUrlData } = supabase.storage
-        .from(bucketName)
-        .getPublicUrl(filePath);
-      
-      const logoUrl = publicUrlData.publicUrl;
-      
-      // Update form data with logo URL
-      setFormData(prev => ({ ...prev, logo: logoUrl }));
-      
-      return logoUrl;
+      setFormData(prev => ({ ...prev, logo: payload.url }));
+      return payload.url as string;
     } catch (error) {
       console.error('Error uploading logo:', error);
       const errorMessage = error instanceof Error ? error.message : 'Logo yüklenirken bir hata oluştu';

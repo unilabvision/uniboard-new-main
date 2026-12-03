@@ -37,7 +37,7 @@ export async function GET() {
 
     let organizationQuery = authResult.supabase
       .from('organizations')
-      .select('id, slug, name, description, logo, primary_color, secondary_color')
+      .select('id, slug, name, description, logo, website, primary_color, secondary_color')
       .order('name', { ascending: true });
     if (allowedSlugs) organizationQuery = organizationQuery.in('slug', allowedSlugs);
     const { data: organizations, error: organizationsError } = await organizationQuery;
@@ -55,6 +55,7 @@ export async function GET() {
           instructor_bio, organization_description, course_images, course_logo,
           language, certificate_title, provider_text, instructor_label, date_label,
           certificate_number_label, qr_scan_text, total_hours_label, completion_text,
+          qr_target_url,
           organization_slug, skills_label, template_id, description,
           certificate_templates:template_id (
             id,

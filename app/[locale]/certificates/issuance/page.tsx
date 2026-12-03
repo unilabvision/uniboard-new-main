@@ -11,7 +11,6 @@ import {
   Loader2,
   Sparkles,
 } from 'lucide-react';
-import { certificatesSupabase as supabase } from '@/app/_services/certificatesSupabaseClient';
 import type { CertificateIssuanceRow } from '@/app/lib/certificates/issuance';
 import CertificateIssuancePreview, {
   type CertificateIssuancePreviewTemplate,
@@ -180,20 +179,27 @@ export default function CertificateIssuancePage({
 
   useEffect(() => {
     const loadMeta = async () => {
-      const [{ data: orgs }, { data: tpls }] = await Promise.all([
-        supabase.from('organizations').select('id, name, slug, abbreviation').order('name'),
-        supabase
-          .from('certificate_templates')
-          .select(
-            'id, name, description, background_image, organization_slug, is_default, design_settings, created_at, updated_at'
-          )
-          .order('name'),
+      const [organizationsResponse, templatesResponse] = await Promise.all([
+        fetch('/api/certificates/organizations', { cache: 'no-store' }),
+        fetch('/api/certificates/templates', { cache: 'no-store' }),
       ]);
-      setOrganizations((orgs as Organization[]) || []);
-      setTemplates((tpls as Template[]) || []);
+      const organizationsPayload = await organizationsResponse.json().catch(() => ({}));
+      const templatesPayload = await templatesResponse.json().catch(() => ({}));
+      if (!organizationsResponse.ok) {
+        throw new Error(organizationsPayload.error || 'Organizations could not be loaded');
+      }
+      if (!templatesResponse.ok) {
+        throw new Error(templatesPayload.error || 'Templates could not be loaded');
+      }
+      const orgs = (organizationsPayload.organizations || []) as Organization[];
+      const tpls = (templatesPayload.templates || []) as Template[];
+      setOrganizations(orgs);
+      setTemplates(tpls);
       if (orgs?.[0]?.slug) setOrgSlug(orgs[0].slug);
     };
-    loadMeta().catch(() => undefined);
+    loadMeta().catch((loadError) => {
+      setError(loadError instanceof Error ? loadError.message : 'Metadata could not be loaded');
+    });
   }, []);
 
   const filteredTemplates = useMemo(() => {

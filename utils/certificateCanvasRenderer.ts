@@ -7,6 +7,13 @@ export interface PositionConfig {
   y_manual?: number;
 }
 
+export interface QrPositionConfig extends PositionConfig {
+  /** QR width as a percentage of certificate width. */
+  size?: number;
+  show_label?: boolean;
+  show_hostname?: boolean;
+}
+
 export interface TemplateDesignSettings {
   fonts: {
     body: string;
@@ -44,6 +51,7 @@ export interface TemplateDesignSettings {
     certificate_no_position: PositionConfig;
     course_name_position: PositionConfig;
     duration_position: PositionConfig;
+    qr_code_position: QrPositionConfig;
   };
   font_sizes: {
     date: number;
@@ -75,6 +83,8 @@ export interface CertificateRenderData {
   duration?: string;
   totalHours?: string;
   total_hours?: string;
+  qr_target_url?: string;
+  qr_scan_text?: string;
 }
 
 const REFERENCE_WIDTH = 1700;
@@ -140,6 +150,12 @@ export const DEFAULT_DESIGN_SETTINGS: TemplateDesignSettings = {
     duration_position: DEFAULT_POSITION(38, 83.5, 'left'),
     // Sağ: imza çizgisinin üstü
     signature_position: DEFAULT_POSITION(76, 79, 'center'),
+    qr_code_position: {
+      ...DEFAULT_POSITION(90, 74),
+      size: 10,
+      show_label: true,
+      show_hostname: true,
+    },
   },
 };
 
@@ -312,6 +328,18 @@ export const normalizeDesignSettings = (
             ...normalizePosition(durationRaw, DEFAULT_DESIGN_SETTINGS.layout.duration_position),
             enabled: true,
           },
+      qr_code_position: {
+        ...normalizePosition(
+          layoutSrc.qr_code_position,
+          DEFAULT_DESIGN_SETTINGS.layout.qr_code_position
+        ),
+        size: asFiniteNumber(
+          layoutSrc.qr_code_position?.size,
+          DEFAULT_DESIGN_SETTINGS.layout.qr_code_position.size || 10
+        ),
+        show_label: layoutSrc.qr_code_position?.show_label !== false,
+        show_hostname: layoutSrc.qr_code_position?.show_hostname !== false,
+      },
     },
   };
 };

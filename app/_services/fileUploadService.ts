@@ -1,5 +1,3 @@
-import { certificatesSupabase } from '@/app/_services/certificatesSupabaseClient';
-import { IMMUTABLE_ASSET_CACHE_SECONDS } from '@/app/lib/storage/cachePolicy';
 
 export interface UploadResult {
   success: boolean;
@@ -29,53 +27,32 @@ export async function uploadFileToSupabase(
   clerkUserId?: string,
 ): Promise<UploadResult> {
   try {
-    const supabase = certificatesSupabase;
-
-    // If we have a Clerk user ID, use it for filename generation
-    // Otherwise, generate a unique filename without user context
-    const timestamp = Date.now();
-    const randomString = Math.random().toString(36).substring(2, 15);
-    const fileExtension = file.name.split('.').pop();
-    const fileName = clerkUserId 
-      ? `${clerkUserId}_${timestamp}_${randomString}.${fileExtension}`
-      : `${timestamp}_${randomString}.${fileExtension}`;
-    const filePath = `${folder}/${fileName}`;
-
-    // Upload file - we'll handle RLS at the bucket level
-    const { error } = await supabase.storage
-      .from(bucket)
-      .upload(filePath, file, {
-        cacheControl: IMMUTABLE_ASSET_CACHE_SECONDS,
-        upsert: false
-      });
-
-    if (error) {
-      console.error('Upload error details:', {
-        message: error.message,
-        fullError: error
-      });
+    // Certificate template assets are written through the authenticated server
+    // API. The browser must not depend on storage RLS or a second DB client.
+    if (bucket !== 'myunilab' || folder !== 'certificate-templates') {
       return {
         success: false,
-        error: error.message || 'Dosya yüklenirken hata oluştu'
+        error: 'Desteklenmeyen yükleme hedefi',
       };
     }
-
-    // Get public URL
-    const { data: urlData } = supabase.storage
-      .from(bucket)
-      .getPublicUrl(filePath);
-
-    if (!urlData?.publicUrl) {
+    void clerkUserId;
+    const body = new FormData();
+    body.append('file', file);
+    const response = await fetch('/api/certificates/templates/upload', {
+      method: 'POST',
+      body,
+    });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok || !payload.url) {
       return {
         success: false,
-        error: 'Dosya yüklendi ancak URL alınamadı'
+        error: payload.error || 'Dosya yüklenirken hata oluştu',
       };
     }
-
     return {
       success: true,
-      url: urlData.publicUrl,
-      path: filePath
+      url: payload.url,
+      path: payload.path,
     };
 
   } catch (error) {
@@ -97,29 +74,9 @@ export async function deleteFileFromSupabase(
   filePath: string,
   bucket: string = 'myunilab'
 ): Promise<{ success: boolean; error?: string }> {
-  try {
-    const supabase = certificatesSupabase;
-
-    const { error } = await supabase.storage
-      .from(bucket)
-      .remove([filePath]);
-
-    if (error) {
-      console.error('Delete error:', error);
-      return {
-        success: false,
-        error: error.message || 'Dosya silinirken hata oluştu'
-      };
-    }
-
-    return { success: true };
-  } catch (error) {
-    console.error('Delete service error:', error);
-    return {
-      success: false,
-      error: error instanceof Error ? error.message : 'Bilinmeyen hata oluştu'
-    };
-  }
+  void filePath;
+  void bucket;
+  return { success: false, error: 'Dosya silme işlemi sunucu API üzerinden desteklenmiyor' };
 }
 
 /**

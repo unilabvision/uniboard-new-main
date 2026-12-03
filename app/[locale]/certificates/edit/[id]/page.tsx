@@ -7,7 +7,6 @@ import {
 import Link from 'next/link';
 import { useRouter, useParams } from 'next/navigation';
 import { useUser } from '@clerk/nextjs';
-import { certificatesSupabase as supabase } from '@/app/_services/certificatesSupabaseClient';
 
 // Types
 interface Certificate {
@@ -91,7 +90,6 @@ export default function EditCertificatePage() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [userOrgSlugs, setUserOrgSlugs] = useState<string[]>([]);
   
   // Form data
   const [formData, setFormData] = useState({
@@ -112,74 +110,29 @@ export default function EditCertificatePage() {
   const certificateId = params.id as string;
   const t = texts[locale as keyof typeof texts] || texts.tr;
 
-  // Get user organization access
-  useEffect(() => {
-    const getUserOrganizations = async () => {
-      if (!isLoaded || !clerkUser) return;
-      
-      try {
-        const { data, error } = await supabase
-          .from('user_module_access')
-          .select(`
-            id, organization_id, organization_role, is_super_admin, notes,
-            organizations:organization_id (
-              slug
-            )
-          `)
-          .eq('clerk_user_id', clerkUser.id)
-          .eq('module_key', 'certificates')
-          .eq('is_enabled', true);
-        
-        if (error) {
-          console.error('Error fetching user module access:', error);
-          return;
-        }
-        
-        const orgSlugs = (data || []).flatMap((item) => {
-          const relation = Array.isArray(item.organizations)
-            ? item.organizations[0]
-            : item.organizations;
-          return relation?.slug ? [relation.slug] : [];
-        });
-        
-        setUserOrgSlugs(orgSlugs);
-      } catch (error) {
-        console.error('Error getting user organizations:', error);
-      }
-    };
-
-    getUserOrganizations();
-  }, [clerkUser, isLoaded]);
-
-  // Fetch certificate and organizations
+  // Use the server API so panel RBAC and the certificate database connection
+  // are applied consistently, including for super admins.
   useEffect(() => {
     const fetchData = async () => {
-      if (!certificateId || userOrgSlugs.length === 0) return;
+      if (!isLoaded || !certificateId) return;
+      if (!clerkUser) {
+        setError(t.unauthorized);
+        setLoading(false);
+        return;
+      }
       
       try {
         setLoading(true);
-        
-        // Fetch certificate
-        const { data: certData, error: certError } = await supabase
-          .from('certificates')
-          .select('id,certificatenumber,fullname,coursename,issuedate,certificateurl,organization,organization_slug,created_at,updated_at,instructor,duration,language,certificate_title')
-          .eq('id', certificateId)
-          .single();
-        
-        if (certError) {
-          if (certError.code === 'PGRST116') {
-            setError(t.notFound);
-          } else {
-            throw certError;
-          }
-          return;
+        setError(null);
+        const response = await fetch(`/api/certificates/${encodeURIComponent(certificateId)}`, {
+          cache: 'no-store',
+          headers: { Accept: 'application/json' },
+        });
+        const payload = await response.json().catch(() => ({}));
+        if (!response.ok) {
+          throw new Error(response.status === 404 ? t.notFound : payload.error || t.error);
         }
-        
-        // Check if user has access to this certificate's organization
-        if (!userOrgSlugs.includes(certData.organization_slug)) {
-          setError(t.unauthorized);
-          return;
-        }
+        const certData = payload.certificate as Certificate;
         
         setCertificate(certData);
         
@@ -195,21 +148,6 @@ export default function EditCertificatePage() {
           certificate_title: certData.certificate_title || ''
         });
         
-        // Fetch the organization name for display
-        const { data: orgData, error: orgError } = await supabase
-          .from('organizations')
-          .select('name')
-          .eq('slug', certData.organization_slug)
-          .single();
-        
-        if (!orgError && orgData) {
-          // Update certificate with organization name for display
-          setCertificate(prev => ({
-            ...prev!,
-            organization: orgData.name
-          }));
-        }
-        
       } catch (error: unknown) {
         console.error('Error fetching data:', error);
         setError(error instanceof Error ? error.message : 'An error occurred');
@@ -219,7 +157,7 @@ export default function EditCertificatePage() {
     };
     
     fetchData();
-  }, [certificateId, userOrgSlugs, t.notFound, t.unauthorized]);
+  }, [certificateId, clerkUser, isLoaded, t.error, t.notFound, t.unauthorized]);
 
   // Handle form field changes
   const handleInputChange = (field: string, value: string) => {
@@ -277,21 +215,13 @@ export default function EditCertificatePage() {
     setSaving(true);
     
     try {
-      const updateData = {
-        ...formData,
-        organization_slug: certificate?.organization_slug, // Keep original organization
-        certificateurl: certificate?.certificateurl, // Keep original URL (auto-generated)
-        updated_at: new Date().toISOString()
-      };
-      
-      const { error } = await supabase
-        .from('certificates')
-        .update(updateData)
-        .eq('id', certificateId);
-      
-      if (error) {
-        throw error;
-      }
+      const response = await fetch(`/api/certificates/${encodeURIComponent(certificateId)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(formData),
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(payload.error || t.saveError);
       
       // Show success message (you can implement a toast notification system)
       alert(t.saveSuccess);

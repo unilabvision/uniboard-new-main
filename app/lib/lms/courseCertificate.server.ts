@@ -116,7 +116,7 @@ export async function ensureCourseCertificate(
   const { data: publicBlueprint, error: publicBlueprintError } = await identity
     .from('certificates')
     .select(
-      'organization,instructor_bio,organization_description,course_images,course_logo,language,certificate_title,provider_text,instructor_label,date_label,certificate_number_label,qr_scan_text,total_hours_label,completion_text,organization_slug,skills_label,template_id,description'
+      'organization,instructor_bio,organization_description,course_images,course_logo,language,certificate_title,provider_text,instructor_label,date_label,certificate_number_label,qr_target_url,qr_scan_text,total_hours_label,completion_text,organization_slug,skills_label,template_id,description'
     )
     .eq('certificatenumber', blueprint.certificate_number)
     .maybeSingle();
@@ -166,6 +166,7 @@ export async function ensureCourseCertificate(
       date_label: publicBlueprint.date_label,
       certificate_number_label: publicBlueprint.certificate_number_label,
       qr_scan_text: publicBlueprint.qr_scan_text,
+      qr_target_url: publicBlueprint.qr_target_url,
       total_hours_label: publicBlueprint.total_hours_label,
       completion_text: publicBlueprint.completion_text,
       organization_slug: publicBlueprint.organization_slug,

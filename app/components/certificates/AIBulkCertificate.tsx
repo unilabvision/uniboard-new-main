@@ -1,10 +1,10 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { FileSpreadsheet, Sparkles, CheckCircle, AlertTriangle, RefreshCw, Eye, X, Stars, Wand2 } from 'lucide-react';
-import ExcelParser, { ParsedExcelData } from '@/utils/excelParser';
+import ExcelParser, { CertificateRecipientRow, ParsedExcelData } from '@/utils/excelParser';
 
 interface AIBulkCertificateProps {
   onRecipientsUpdate: (recipients: string[]) => void;
-  onRecipientsWithEmailsUpdate?: (recipients: Array<{ name: string; email?: string }>) => void;
+  onRecipientsWithEmailsUpdate?: (recipients: CertificateRecipientRow[]) => void;
   onFieldSuggestions: (suggestions: Record<string, string>) => void;
   courseName: string;
   error?: string;
@@ -51,7 +51,7 @@ export default function AIBulkCertificate({
   const [isGettingSuggestions, setIsGettingSuggestions] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const [columnMapping, setColumnMapping] = useState<{ name?: number; firstName?: number; lastName?: number; email?: number }>({});
+  const [columnMapping, setColumnMapping] = useState<{ name?: number; firstName?: number; lastName?: number; email?: number; qrUrl?: number; qrLabel?: number }>({});
   const [selectedOption, setSelectedOption] = useState<'separate' | 'full' | null>(null);
 
   // AI API çağrısı
@@ -154,6 +154,8 @@ export default function AIBulkCertificate({
       const recipientsWithEmails = ExcelParser.buildRecipientsWithEmails(parseResult.data || [], {
         nameColumn,
         emailColumn,
+        qrUrlColumn: ExcelParser.detectQrUrlColumn(parseResult.data || []),
+        qrLabelColumn: ExcelParser.detectQrLabelColumn(parseResult.data || []),
       });
 
       if (recipientsWithEmails.length > 0) {
@@ -222,6 +224,8 @@ export default function AIBulkCertificate({
       firstNameColumn: columnMapping.firstName,
       lastNameColumn: columnMapping.lastName,
       emailColumn: columnMapping.email,
+      qrUrlColumn: columnMapping.qrUrl,
+      qrLabelColumn: columnMapping.qrLabel,
     });
     const recipients = recipientsWithEmails.map((recipient) => recipient.name);
 
@@ -242,6 +246,13 @@ export default function AIBulkCertificate({
       if (detectedEmail !== null && columnMapping.email === undefined) {
         setColumnMapping((prev) => ({ ...prev, email: detectedEmail }));
       }
+      const detectedQrUrl = ExcelParser.detectQrUrlColumn(parsedData.data || []);
+      const detectedQrLabel = ExcelParser.detectQrLabelColumn(parsedData.data || []);
+      setColumnMapping((prev) => ({
+        ...prev,
+        ...(detectedQrUrl !== null && prev.qrUrl === undefined ? { qrUrl: detectedQrUrl } : {}),
+        ...(detectedQrLabel !== null && prev.qrLabel === undefined ? { qrLabel: detectedQrLabel } : {}),
+      }));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [parsedData, inputMethod]);
@@ -254,7 +265,7 @@ export default function AIBulkCertificate({
       }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [columnMapping.name, columnMapping.firstName, columnMapping.lastName, columnMapping.email, parsedData, inputMethod]);
+  }, [columnMapping.name, columnMapping.firstName, columnMapping.lastName, columnMapping.email, columnMapping.qrUrl, columnMapping.qrLabel, parsedData, inputMethod]);
 
   // Manuel input değişimi
   const handleManualInputChange = (value: string) => {
@@ -869,6 +880,32 @@ export default function AIBulkCertificate({
                         Sütun {index + 1}: {header || `(Boş)`}
                       </option>
                     ))}
+                  </select>
+                </div>
+              </div>
+
+              {/* QR columns (optional) */}
+              <div className="p-5 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl shadow-sm grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">QR Bağlantısı Sütunu</label>
+                  <select
+                    value={columnMapping.qrUrl ?? ''}
+                    onChange={(e) => setColumnMapping((prev) => ({ ...prev, qrUrl: e.target.value ? parseInt(e.target.value) : undefined }))}
+                    className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md bg-white dark:bg-gray-700"
+                  >
+                    <option value="">QR bağlantısı yok</option>
+                    {parsedData.headers?.map((header, index) => <option key={index} value={index}>Sütun {index + 1}: {header || '(Boş)'}</option>)}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">QR Açıklaması Sütunu</label>
+                  <select
+                    value={columnMapping.qrLabel ?? ''}
+                    onChange={(e) => setColumnMapping((prev) => ({ ...prev, qrLabel: e.target.value ? parseInt(e.target.value) : undefined }))}
+                    className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md bg-white dark:bg-gray-700"
+                  >
+                    <option value="">Varsayılan açıklama</option>
+                    {parsedData.headers?.map((header, index) => <option key={index} value={index}>Sütun {index + 1}: {header || '(Boş)'}</option>)}
                   </select>
                 </div>
               </div>

@@ -112,6 +112,11 @@ export const MODULE_CAPABILITIES: Record<string, ModuleCapabilityDef[]> = {
       labelEn: 'Templates',
     },
     {
+      key: 'qr_links',
+      labelTr: 'Sertifika QR bağlantıları',
+      labelEn: 'Certificate QR links',
+    },
+    {
       key: 'settings',
       labelTr: 'Organizasyon ayarları',
       labelEn: 'Organization settings',

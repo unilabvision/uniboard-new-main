@@ -9,8 +9,6 @@ import Link from 'next/link';
 import Image from 'next/image';
 import { useParams } from 'next/navigation';
 import { useUser } from '@clerk/nextjs';
-import { checkOrganizationAccess, checkMassiveBioinformaticsAccess } from '../../../../_services/organizationAccessService';
-import { certificatesSupabase as supabase } from '@/app/_services/certificatesSupabaseClient';
 
 // Types
 interface Certificate {
@@ -445,97 +443,33 @@ export default function OrganizationCertificatesPage() {
   const locale = params.locale as string || 'tr';
   const t = texts[locale as keyof typeof texts] || texts.tr;
 
-  // Check user access to this organization
-  useEffect(() => {
-    const checkAccess = async () => {
-      if (!isLoaded || !clerkUser) return;
-      
-      try {
-        if (slug === 'massive-bioinformatics') {
-          // Special handling for Massive Bioinformatics
-          const accessResult = await checkMassiveBioinformaticsAccess(clerkUser.id);
-          setHasAccess(accessResult.hasAccess);
-          setUserRole(accessResult.role);
-        } else if (organization?.id) {
-          // Check access for other organizations
-          const accessResult = await checkOrganizationAccess(clerkUser.id, organization.id);
-          setHasAccess(accessResult.hasAccess);
-          setUserRole(accessResult.role);
-        }
-      } catch (error) {
-        console.error('Error checking access:', error);
-        setHasAccess(false);
-      }
-    };
-    
-    checkAccess();
-  }, [clerkUser, isLoaded, slug, organization?.id]);
-
   // Fetch organization and certificates
   useEffect(() => {
     const fetchData = async () => {
-      if (!slug) return;
+      if (!slug || !isLoaded || !clerkUser) return;
       
       try {
         setLoading(true);
         
-        // Special handling for Massive Bioinformatics
-        if (slug === 'massive-bioinformatics') {
-          // Hardcoded Massive Bioinformatics organization data
-          const massiveOrg: Organization = {
-            id: 1,
-            slug: 'massive-bioinformatics',
-            name: 'Massive Bioinformatics',
-            description: 'Massive Bioinformatics, yaşam bilimleri alanında DNA analizi, biyoinformatik ve veri analizi konularında çözümler sunan bir kuruluştur. Genetik ve genomik alanlarında uzmanlaşmış ekibimiz ile bilim, araştırma ve sağlık sektörlerinde yenilikçi hizmetler sunuyoruz.',
-            logo: 'https://massive-bio.com/images/logo.svg',
-            primary_color: '#0F4B8F',
-            secondary_color: '#4caf50',
-            website: 'https://massive-bio.com'
-          };
-          
-          setOrganization(massiveOrg);
-          
-          // Fetch certificates for Massive Bioinformatics
-          const { data: certsData, error: certsError } = await supabase
-            .from('certificates')
-            .select('id,certificatenumber,fullname,coursename,issuedate,certificateurl,organization,organization_slug,created_at,updated_at,instructor,duration,language,certificate_title')
-            .eq('organization_slug', 'massive-bioinformatics')
-            .order('created_at', { ascending: false });
-          
-          if (certsError) throw certsError;
-          
-          setCertificates(certsData || []);
-        } else {
-          // Fetch other organizations dynamically
-          const { data: orgData, error: orgError } = await supabase
-            .from('organizations')
-            .select('id,slug,name,description,logo,primary_color,secondary_color,website')
-            .eq('slug', slug)
-            .single();
-          
-          if (orgError) {
-            throw orgError;
-          }
-          
-          if (!orgData) {
-            throw new Error(t.notFound);
-          }
-          
-          setOrganization(orgData);
-          
-          // Fetch certificates for this organization
-          const { data: certsData, error: certsError } = await supabase
-            .from('certificates')
-            .select('id,certificatenumber,fullname,coursename,issuedate,certificateurl,organization,organization_slug,created_at,updated_at,instructor,duration,language,certificate_title')
-            .eq('organization_slug', slug)
-            .order('created_at', { ascending: false });
-          
-          if (certsError) {
-            throw certsError;
-          }
-          
-          setCertificates(certsData || []);
+        const response = await fetch('/api/certificates', { cache: 'no-store' });
+        const payload = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(payload.error || t.notFound);
+        const normalizedSlug = String(slug);
+        const orgData = ((payload.organizations || []) as Organization[]).find(
+          (item) => item.slug === normalizedSlug
+        );
+        if (!orgData) {
+          setHasAccess(false);
+          throw new Error(t.notFound);
         }
+        setOrganization(orgData);
+        setHasAccess(true);
+        setUserRole(null);
+        setCertificates(
+          ((payload.certificates || []) as Certificate[]).filter(
+            (certificate) => certificate.organization_slug === normalizedSlug
+          )
+        );
         
       } catch (error: unknown) {
         console.error('Error fetching data:', error);
@@ -546,7 +480,7 @@ export default function OrganizationCertificatesPage() {
     };
     
     fetchData();
-  }, [slug, t]);
+  }, [clerkUser, isLoaded, slug, t]);
 
   // Filter certificates based on search
   const getFilteredCertificates = () => {

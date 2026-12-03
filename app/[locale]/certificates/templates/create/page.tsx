@@ -10,10 +10,10 @@ import NextImage from 'next/image';
 import { useUser } from '@clerk/nextjs';
 import FileUpload from '@/app/components/ui/FileUpload';
 import { uploadFileToSupabase, validateFile } from '@/app/_services/fileUploadService';
-import { certificatesSupabase as supabase } from '@/app/_services/certificatesSupabaseClient';
 import { getCertificateOrganizationSlugs } from '@/app/_services/organizationAccessService';
 import { useUserModules } from '@/app/hooks/useUserModules';
 import { useLiveCertificatePreview } from '@/app/hooks/useLiveCertificatePreview';
+import CertificateQrLayoutControls from '@/app/components/certificates/CertificateQrLayoutControls';
 
 // Types
 interface Organization {
@@ -88,6 +88,7 @@ interface TemplateFormData {
       signature_position: { x: number; y: number; enabled?: boolean; align?: 'left' | 'center' | 'right'; x_manual?: number; y_manual?: number };
       course_name_position: { x: number; y: number; enabled?: boolean; align?: 'left' | 'center' | 'right'; x_manual?: number; y_manual?: number };
       duration_position: { x: number; y: number; enabled?: boolean; align?: 'left' | 'center' | 'right'; x_manual?: number; y_manual?: number };
+      qr_code_position: { x: number; y: number; enabled?: boolean; align?: 'left' | 'center' | 'right'; x_manual?: number; y_manual?: number; size?: number; show_label?: boolean; show_hostname?: boolean };
     };
   };
 }
@@ -316,7 +317,8 @@ export default function CreateTemplatePage() {
         date_position: { x: 8.9, y: 64, enabled: false, align: 'left', x_manual: 8.9, y_manual: 64 },
         signature_position: { x: 35.3, y: 64, enabled: false, align: 'center', x_manual: 35.3, y_manual: 64 },
         course_name_position: { x: 15.3, y: 42.7, enabled: false, align: 'left', x_manual: 15.3, y_manual: 42.7 },
-        duration_position: { x: 8.9, y: 70, enabled: false, align: 'left', x_manual: 8.9, y_manual: 70 }
+        duration_position: { x: 8.9, y: 70, enabled: false, align: 'left', x_manual: 8.9, y_manual: 70 },
+        qr_code_position: { x: 90, y: 74, enabled: true, align: 'center', x_manual: 90, y_manual: 74, size: 10, show_label: true, show_hostname: true }
       }
     }
   });
@@ -455,16 +457,11 @@ export default function CreateTemplatePage() {
       }
       
       try {
-        const { data, error } = await supabase
-          .from('organizations')
-          .select('id,slug,name,description,logo,primary_color,secondary_color,abbreviation')
-          .in('slug', currentUser.organizationSlugs);
-        
-        if (error) {
-          throw error;
-        }
-        
-        setOrganizations(data || []);
+        const response = await fetch('/api/certificates/organizations', { cache: 'no-store' });
+        const payload = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(payload.error || 'Organizations could not be loaded');
+        const data = (payload.organizations || []) as Organization[];
+        setOrganizations(data);
         
         // Set first organization as default if only one
         if (data && data.length === 1) {
@@ -615,7 +612,8 @@ export default function CreateTemplatePage() {
           date_position: { x: 8.9, y: 64, enabled: true, align: 'left', x_manual: 8.9, y_manual: 64 },
           signature_position: { x: 35.3, y: 64, enabled: true, align: 'center', x_manual: 35.3, y_manual: 64 },
           course_name_position: { x: 15.3, y: 42.7, enabled: true, align: 'left', x_manual: 15.3, y_manual: 42.7 },
-          duration_position: { x: 8.9, y: 70, enabled: true, align: 'left', x_manual: 8.9, y_manual: 70 }
+          duration_position: { x: 8.9, y: 70, enabled: true, align: 'left', x_manual: 8.9, y_manual: 70 },
+          qr_code_position: { x: 90, y: 74, enabled: true, align: 'center', x_manual: 90, y_manual: 74, size: 10, show_label: true, show_hostname: true }
         }
       }
     }));
@@ -3223,6 +3221,18 @@ export default function CreateTemplatePage() {
                 </div>
               </div>
             </div>
+
+            <CertificateQrLayoutControls
+              locale={locale}
+              value={formData.design_settings.layout.qr_code_position}
+              onChange={(qrCodePosition) => setFormData((prev) => ({
+                ...prev,
+                design_settings: {
+                  ...prev.design_settings,
+                  layout: { ...prev.design_settings.layout, qr_code_position: qrCodePosition },
+                },
+              }))}
+            />
 
             {/* Action Buttons */}
             <div className="flex space-x-4">

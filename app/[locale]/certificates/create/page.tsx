@@ -11,6 +11,7 @@ import AIBulkCertificate from '@/app/components/certificates/AIBulkCertificate';
 import { getCertificateOrganizationSlugs } from '@/app/_services/organizationAccessService';
 import { useUserModules } from '@/app/hooks/useUserModules';
 import { resolveDurationValue } from '@/utils/certificateCanvasRenderer';
+import type { CertificateRecipientRow } from '@/utils/excelParser';
 
 // Types
 interface Organization {
@@ -845,7 +846,7 @@ const TemplateSelector = ({
 export default function CreateCertificatePage() {
   const [isMultipleMode, setIsMultipleMode] = useState(false);
   const [aiRecipients, setAiRecipients] = useState<string[]>([]);
-  const [recipientsWithEmails, setRecipientsWithEmails] = useState<Array<{ name: string; email?: string }>>([]);
+  const [recipientsWithEmails, setRecipientsWithEmails] = useState<CertificateRecipientRow[]>([]);
   
   const [formData, setFormData] = useState<CertificateFormData>({
     fullname: '',
@@ -1027,7 +1028,7 @@ export default function CreateCertificatePage() {
   };
 
   // Handle recipients with emails update
-  const handleRecipientsWithEmailsUpdate = (recipients: Array<{ name: string; email?: string }>) => {
+  const handleRecipientsWithEmailsUpdate = (recipients: CertificateRecipientRow[]) => {
     setRecipientsWithEmails(recipients);
     setAiRecipients(recipients.map((r) => r.name));
     setMultipleFormData((prev) => ({

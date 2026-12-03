@@ -67,11 +67,21 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const normalizedOrganizationSlug = organization_slug.trim();
+    const allowedSlugs = await resolveCertificateOrganizationSlugs({
+      supabase: authResult.supabase,
+      clerkUserId: authResult.userId,
+      isSuperAdmin: authResult.isSuperAdmin,
+    });
+    if (allowedSlugs && !allowedSlugs.includes(normalizedOrganizationSlug)) {
+      return NextResponse.json({ error: 'Forbidden organization' }, { status: 403 });
+    }
+
     if (is_default) {
       await authResult.supabase
         .from('certificate_templates')
         .update({ is_default: false })
-        .eq('organization_slug', organization_slug)
+        .eq('organization_slug', normalizedOrganizationSlug)
         .eq('is_default', true);
     }
 
@@ -81,7 +91,7 @@ export async function POST(request: NextRequest) {
         {
           name: name.trim(),
           description: description ?? '',
-          organization_slug: organization_slug.trim(),
+          organization_slug: normalizedOrganizationSlug,
           background_image: background_image.trim(),
           design_settings: design_settings ?? null,
           is_default: Boolean(is_default),
