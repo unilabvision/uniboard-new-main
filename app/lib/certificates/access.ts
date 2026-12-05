@@ -78,3 +78,21 @@ export async function requireCertificatesCapability(required: string) {
 
   return base;
 }
+
+export async function requireCertificatesAnyCapability(required: string[]) {
+  const base = await requireCertificatesModuleUser();
+  if (base.error || !base.supabase) return base;
+
+  if (!required.some((capability) => hasFeature(base.membership, capability, base.isSuperAdmin))) {
+    return {
+      error: 'Forbidden' as const,
+      status: 403 as const,
+      userId: null,
+      supabase: null,
+      isSuperAdmin: false,
+      membership: null as PanelMembership | null,
+    };
+  }
+
+  return base;
+}

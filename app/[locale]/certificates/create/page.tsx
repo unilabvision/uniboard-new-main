@@ -1,8 +1,8 @@
 'use client';
 
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { 
-  Award, Save, ArrowLeft, X, Check, AlertCircle, Info, RefreshCw, Users, User, ChevronDown, Eye, Sparkles, Wand2
+  Award, Save, ArrowLeft, X, Check, AlertCircle, Info, RefreshCw, Users, User, ChevronDown, Eye, Sparkles, Wand2, QrCode
 } from 'lucide-react';
 import Link from 'next/link';
 import Image from 'next/image';
@@ -11,6 +11,14 @@ import AIBulkCertificate from '@/app/components/certificates/AIBulkCertificate';
 import { getCertificateOrganizationSlugs } from '@/app/_services/organizationAccessService';
 import { useUserModules } from '@/app/hooks/useUserModules';
 import { resolveDurationValue } from '@/utils/certificateCanvasRenderer';
+import {
+  DEFAULT_DESIGN_SETTINGS,
+  parseDesignSettings,
+  type QrPositionConfig,
+} from '@/utils/certificateCanvasRenderer';
+import { generateDashboardPreviewCanvas } from '@/utils/dashboardCertificateGenerator';
+import CertificateQrLayoutControls from '@/app/components/certificates/CertificateQrLayoutControls';
+import { normalizeCertificateQrUrl } from '@/app/lib/certificates/qrLinks';
 import type { CertificateRecipientRow } from '@/utils/excelParser';
 
 // Types
@@ -33,23 +41,7 @@ interface CertificateTemplate {
   is_default: boolean;
   created_at: string;
   updated_at: string;
-  design_settings?: {
-    colors: {
-      primary: string;
-      secondary: string;
-      text: string;
-    };
-    fonts: {
-      title: string;
-      body: string;
-    };
-    layout: {
-      title_position: { x: number; y: number };
-      name_position: { x: number; y: number };
-      date_position: { x: number; y: number };
-      signature_position: { x: number; y: number };
-    };
-  };
+  design_settings?: unknown;
 }
 
 interface CertificateFormData {
@@ -923,11 +915,113 @@ export default function CreateCertificatePage() {
   const [generatingDescription, setGeneratingDescription] = useState(false);
   const [customPrompt, setCustomPrompt] = useState('');
   const [showCustomPrompt, setShowCustomPrompt] = useState(false);
+  const [qrTargetUrl, setQrTargetUrl] = useState('');
+  const [qrScanText, setQrScanText] = useState('');
+  const [qrLayout, setQrLayout] = useState<QrPositionConfig>({
+    ...DEFAULT_DESIGN_SETTINGS.layout.qr_code_position,
+  });
+  const [certificatePreview, setCertificatePreview] = useState<HTMLCanvasElement | null>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const certificatePreviewRef = useRef<HTMLCanvasElement>(null);
   
   const { user: clerkUser, isLoaded } = useUser();
   const { isSuperAdmin, loading: modulesLoading } = useUserModules();
   const locale = 'tr'; // You can get this from params or context
   const t = texts[locale] || texts.tr;
+  const normalizedQrTargetUrl = useMemo(
+    () => normalizeCertificateQrUrl(qrTargetUrl),
+    [qrTargetUrl]
+  );
+
+  useEffect(() => {
+    if (!selectedTemplate) return;
+    const settings = parseDesignSettings(selectedTemplate.design_settings);
+    setQrLayout({ ...settings.layout.qr_code_position });
+  }, [selectedTemplate]);
+
+  useEffect(() => {
+    let active = true;
+    if (!selectedTemplate?.background_image) {
+      setCertificatePreview(null);
+      return;
+    }
+
+    const timeoutId = window.setTimeout(async () => {
+      setPreviewLoading(true);
+      try {
+        const current = isMultipleMode ? multipleFormData : formData;
+        const firstRecipient = recipientsWithEmails[0];
+        const previewQrUrl = isMultipleMode
+          ? normalizeCertificateQrUrl(firstRecipient?.qrTargetUrl) || normalizedQrTargetUrl
+          : normalizedQrTargetUrl;
+        const previewQrText = isMultipleMode
+          ? firstRecipient?.qrScanText || qrScanText
+          : qrScanText;
+        const designSettings = parseDesignSettings(selectedTemplate.design_settings);
+        const canvas = await generateDashboardPreviewCanvas(
+          {
+            id: 0,
+            fullname:
+              (isMultipleMode ? firstRecipient?.name || aiRecipients[0] : formData.fullname) ||
+              'Örnek Alıcı',
+            coursename: current.coursename || 'Kurs / Program Adı',
+            certificatenumber:
+              (!isMultipleMode && formData.certificatenumber) || 'ÖNİZLEME-001',
+            issuedate: current.issuedate,
+            organization: activeOrganization?.name || '',
+            instructor: current.instructor,
+            duration: current.duration,
+            language: current.language,
+            certificate_title: current.certificate_title,
+            description: current.description || 'Sertifika açıklaması burada görüntülenecektir.',
+            certificate_number_label: current.certificate_number_label,
+            qr_target_url: previewQrUrl || undefined,
+            qr_scan_text: previewQrText || undefined,
+          },
+          {
+            ...selectedTemplate,
+            description: selectedTemplate.description || null,
+            design_settings: {
+              ...designSettings,
+              layout: { ...designSettings.layout, qr_code_position: qrLayout },
+            },
+          },
+          1200,
+          850
+        );
+        if (active) setCertificatePreview(canvas);
+      } catch (previewError) {
+        console.error('Certificate final preview error:', previewError);
+        if (active) setCertificatePreview(null);
+      } finally {
+        if (active) setPreviewLoading(false);
+      }
+    }, 180);
+
+    return () => {
+      active = false;
+      window.clearTimeout(timeoutId);
+    };
+  }, [
+    selectedTemplate,
+    formData,
+    multipleFormData,
+    isMultipleMode,
+    recipientsWithEmails,
+    aiRecipients,
+    normalizedQrTargetUrl,
+    qrScanText,
+    qrLayout,
+    activeOrganization,
+  ]);
+
+  useEffect(() => {
+    const target = certificatePreviewRef.current;
+    if (!target || !certificatePreview) return;
+    target.width = certificatePreview.width;
+    target.height = certificatePreview.height;
+    target.getContext('2d')?.drawImage(certificatePreview, 0, 0);
+  }, [certificatePreview]);
 
   useEffect(() => {
     const getCurrentUser = async () => {
@@ -1246,6 +1340,9 @@ export default function CreateCertificatePage() {
     if (!selectedTemplate) {
       newErrors.template = 'Şablon seçimi zorunludur';
     }
+    if (qrTargetUrl.trim() && !normalizedQrTargetUrl) {
+      newErrors.qrTargetUrl = 'QR bağlantısı geçerli ve güvenli bir HTTPS adresi olmalıdır';
+    }
     
     if (isMultipleMode) {
       // Multiple mode validation
@@ -1292,7 +1389,7 @@ export default function CreateCertificatePage() {
       setError(null);
       
       if (isMultipleMode) {
-        const recipientEntries =
+        const recipientEntries: CertificateRecipientRow[] =
           recipientsWithEmails.length > 0
             ? recipientsWithEmails
             : aiRecipients.map((name) => ({ name, email: undefined as string | undefined }));
@@ -1311,10 +1408,20 @@ export default function CreateCertificatePage() {
           return;
         }
 
-        const entriesForCreation =
+        const entriesForCreation: CertificateRecipientRow[] = (
           recipientEntries.length > 0
             ? recipientEntries
-            : recipients.map((name) => ({ name, email: undefined as string | undefined }));
+            : recipients.map((name): CertificateRecipientRow => ({
+                name,
+                email: undefined,
+                qrTargetUrl: undefined,
+                qrScanText: undefined,
+              }))
+        ).map((entry) => ({
+          ...entry,
+          qrTargetUrl: entry.qrTargetUrl || normalizedQrTargetUrl || undefined,
+          qrScanText: entry.qrScanText || qrScanText.trim() || undefined,
+        }));
 
         const certificatesToCreate = entriesForCreation.map((entry) => {
           const fullname = entry.name;
@@ -1369,6 +1476,7 @@ export default function CreateCertificatePage() {
             templateId: selectedTemplate?.id,
             recipients: entriesForCreation,
             fields: certificatesToCreate[0],
+            qrLayout,
           }),
         });
         const createPayload = await createResponse.json();
@@ -1454,8 +1562,13 @@ export default function CreateCertificatePage() {
           body: JSON.stringify({
             organizationSlug: orgSlug,
             templateId: selectedTemplate?.id,
-            recipients: [{ name: formData.fullname }],
+            recipients: [{
+              name: formData.fullname,
+              qrTargetUrl: normalizedQrTargetUrl || undefined,
+              qrScanText: qrScanText.trim() || undefined,
+            }],
             fields: certificateData,
+            qrLayout,
           }),
         });
         const createPayload = await createResponse.json();
@@ -1813,7 +1926,7 @@ export default function CreateCertificatePage() {
             </span>
           </div>
           <p className="text-sm text-neutral-600 dark:text-neutral-400">
-            {t.subtitle}
+            {t.subtitle} QR bağlantısını ve nihai yerleşimini aynı ekrandan yönetebilirsiniz.
           </p>
         </div>
 
@@ -1927,6 +2040,118 @@ export default function CreateCertificatePage() {
                 t={t}
                 locale={locale}
               />
+            </div>
+
+            {/* Unified QR setup and final certificate preview */}
+            <div className="mb-6 rounded-xl border border-neutral-200 dark:border-neutral-700 bg-neutral-50/70 dark:bg-neutral-900/30 p-4 sm:p-5">
+              <div className="flex items-start gap-3 mb-5">
+                <div className="p-2 rounded-lg bg-red-100 dark:bg-red-900/30">
+                  <QrCode className="w-5 h-5 text-[#990000] dark:text-red-300" />
+                </div>
+                <div>
+                  <h3 className="font-semibold text-neutral-900 dark:text-neutral-100">
+                    QR bağlantısı ve nihai önizleme
+                  </h3>
+                  <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-1">
+                    QR ayrı bir sertifikaya sonradan eşleştirilmez; sertifika oluşturulurken aynı kayda eklenir.
+                    Çoklu oluşturmalarda Excel’deki QR sütunları önceliklidir.
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,0.9fr)_minmax(420px,1.1fr)] gap-5 items-start">
+                <div className="space-y-4 min-w-0">
+                  <label className="block">
+                    <span className="block text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-1">
+                      QR hedef bağlantısı
+                    </span>
+                    <input
+                      type="url"
+                      value={qrTargetUrl}
+                      onChange={(event) => {
+                        setQrTargetUrl(event.target.value);
+                        if (errors.qrTargetUrl) {
+                          setErrors((current) => {
+                            const next = { ...current };
+                            delete next.qrTargetUrl;
+                            return next;
+                          });
+                        }
+                      }}
+                      placeholder="https://example.com/proje"
+                      maxLength={2048}
+                      disabled={submitting}
+                      className={`w-full px-3 py-2 border rounded-md bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 focus:ring-2 focus:ring-[#990000] focus:border-transparent ${
+                        errors.qrTargetUrl ? 'border-red-400' : 'border-neutral-300 dark:border-neutral-600'
+                      }`}
+                    />
+                    {errors.qrTargetUrl && (
+                      <p className="mt-1 text-sm text-red-600 dark:text-red-400">{errors.qrTargetUrl}</p>
+                    )}
+                    {!isMultipleMode && qrTargetUrl && normalizedQrTargetUrl && (
+                      <p className="mt-1 text-xs text-green-700 dark:text-green-400">
+                        QR, oluşturulan sertifikaya doğrudan kaydedilecek.
+                      </p>
+                    )}
+                  </label>
+
+                  <label className="block">
+                    <span className="block text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-1">
+                      QR açıklaması <span className="font-normal text-neutral-400">(isteğe bağlı)</span>
+                    </span>
+                    <input
+                      value={qrScanText}
+                      onChange={(event) => setQrScanText(event.target.value.slice(0, 120))}
+                      placeholder="Bağlantıyı görüntülemek için tarayın"
+                      maxLength={120}
+                      disabled={submitting}
+                      className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-md bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 focus:ring-2 focus:ring-[#990000] focus:border-transparent"
+                    />
+                  </label>
+
+                  <CertificateQrLayoutControls
+                    locale={locale}
+                    value={qrLayout}
+                    onChange={setQrLayout}
+                  />
+                  <p className="text-xs text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-md p-3">
+                    Konum ayarı seçili şablona kaydedilir ve bu şablonu kullanan sertifikaların QR yerleşimini belirler.
+                  </p>
+                </div>
+
+                <div className="xl:sticky xl:top-4 min-w-0">
+                  <div className="flex items-center justify-between gap-3 mb-2">
+                    <div>
+                      <h4 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">Nihai sertifika görünümü</h4>
+                      <p className="text-xs text-neutral-500">Formdaki bilgiler ve QR konumu canlı güncellenir.</p>
+                    </div>
+                    {previewLoading && <RefreshCw className="w-4 h-4 animate-spin text-[#990000]" />}
+                  </div>
+                  <div className="relative aspect-[24/17] rounded-lg overflow-hidden border border-neutral-300 dark:border-neutral-600 bg-neutral-200 dark:bg-neutral-900 flex items-center justify-center">
+                    {selectedTemplate?.background_image ? (
+                      <canvas
+                        ref={certificatePreviewRef}
+                        className="block max-w-full max-h-full object-contain"
+                      />
+                    ) : (
+                      <div className="text-center text-sm text-neutral-500 p-8">
+                        <Award className="w-8 h-8 mx-auto mb-2 opacity-50" />
+                        Önizleme için önce bir şablon seçin.
+                      </div>
+                    )}
+                    {previewLoading && (
+                      <div className="absolute inset-0 bg-black/20 flex items-center justify-center">
+                        <RefreshCw className="w-7 h-7 animate-spin text-white" />
+                      </div>
+                    )}
+                  </div>
+                  {isMultipleMode && recipientsWithEmails[0]?.qrTargetUrl && (
+                    <p className="text-xs text-neutral-500 mt-2">
+                      Önizlemede Excel listesindeki ilk alıcının QR bağlantısı gösteriliyor.
+                    </p>
+                  )}
+                </div>
+              </div>
             </div>
 
             {/* Recipient Info */}

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireCertificatesCapability } from '@/app/lib/certificates/access';
+import { requireCertificatesAnyCapability } from '@/app/lib/certificates/access';
 import {
   buildCertificatePublicUrl,
   generateCertificateNumber,
@@ -36,6 +36,37 @@ type CertificateFields = {
   description?: unknown;
 };
 
+type QrLayoutInput = {
+  x?: unknown;
+  y?: unknown;
+  size?: unknown;
+  enabled?: unknown;
+  show_label?: unknown;
+  show_hostname?: unknown;
+};
+
+function finiteInRange(value: unknown, min: number, max: number, fallback: number): number {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? Math.min(max, Math.max(min, parsed)) : fallback;
+}
+
+function objectValue(value: unknown): Record<string, unknown> {
+  if (value && typeof value === 'object' && !Array.isArray(value)) {
+    return value as Record<string, unknown>;
+  }
+  if (typeof value === 'string' && value.trim()) {
+    try {
+      const parsed = JSON.parse(value);
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+        ? (parsed as Record<string, unknown>)
+        : {};
+    } catch {
+      return {};
+    }
+  }
+  return {};
+}
+
 function text(value: unknown, max = 500): string {
   return typeof value === 'string' ? value.trim().slice(0, max) : '';
 }
@@ -46,7 +77,7 @@ function email(value: unknown): string | null {
 }
 
 export async function POST(request: NextRequest) {
-  const authResult = await requireCertificatesCapability('create');
+  const authResult = await requireCertificatesAnyCapability(['create', 'qr_links']);
   if (authResult.error || !authResult.supabase) {
     return NextResponse.json({ error: authResult.error }, { status: authResult.status });
   }
@@ -55,6 +86,7 @@ export async function POST(request: NextRequest) {
   const organizationSlug = text(body.organizationSlug, 120);
   const templateId = Number(body.templateId);
   const fields = (body.fields || {}) as CertificateFields;
+  const rawQrLayout = body.qrLayout as QrLayoutInput | undefined;
   const rawRecipients = Array.isArray(body.recipients)
     ? (body.recipients as RecipientInput[])
     : [];
@@ -121,7 +153,7 @@ export async function POST(request: NextRequest) {
         .maybeSingle(),
       authResult.supabase
         .from('certificate_templates')
-        .select('id,organization_slug')
+        .select('id,organization_slug,design_settings')
         .eq('id', templateId)
         .eq('organization_slug', organizationSlug)
         .maybeSingle(),
@@ -144,6 +176,40 @@ export async function POST(request: NextRequest) {
       { error: 'coursename, description and a valid issuedate are required' },
       { status: 400 }
     );
+  }
+
+  if (rawQrLayout && typeof rawQrLayout === 'object') {
+    const currentDesignSettings = objectValue(template.design_settings);
+    const currentLayout = objectValue(currentDesignSettings.layout);
+    const currentQr = objectValue(currentLayout.qr_code_position);
+    const x = finiteInRange(rawQrLayout.x, 0, 100, Number(currentQr.x) || 90);
+    const y = finiteInRange(rawQrLayout.y, 0, 100, Number(currentQr.y) || 74);
+    const qrCodePosition = {
+      ...currentQr,
+      x,
+      y,
+      x_manual: x,
+      y_manual: y,
+      size: finiteInRange(rawQrLayout.size, 6, 24, Number(currentQr.size) || 10),
+      enabled: rawQrLayout.enabled !== false,
+      show_label: rawQrLayout.show_label !== false,
+      show_hostname: rawQrLayout.show_hostname !== false,
+      align: 'center',
+    };
+    const { error: layoutError } = await authResult.supabase
+      .from('certificate_templates')
+      .update({
+        design_settings: {
+          ...currentDesignSettings,
+          layout: { ...currentLayout, qr_code_position: qrCodePosition },
+        },
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', templateId)
+      .eq('organization_slug', organizationSlug);
+    if (layoutError) {
+      return NextResponse.json({ error: `QR layout could not be saved: ${layoutError.message}` }, { status: 500 });
+    }
   }
 
   const now = new Date().toISOString();
