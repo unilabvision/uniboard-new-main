@@ -26,19 +26,29 @@ const RESOURCE_TYPES: MembershipResourceType[] = [
   'product',
   'event',
 ];
+const MEMBERSHIP_DURATIONS = [1, 3, 6] as const;
 
 const resourceLabels = {
   tr: { course: 'Eğitimler', product: 'Dergi ve ürünler', event: 'Etkinlikler' },
   en: { course: 'Courses', product: 'Magazines and products', event: 'Events' },
 };
 
-function emptyDraft(): PlanDraft {
+function defaultPlanNames(months: PlanDraft['duration_months']) {
+  return {
+    name_tr: `${months} Aylık MyUNI Üyeliği`,
+    name_en: `${months} Month MyUNI`,
+  };
+}
+
+function emptyDraft(unavailableDurations: number[] = []): PlanDraft {
+  const duration =
+    MEMBERSHIP_DURATIONS.find((months) => !unavailableDurations.includes(months)) ?? 1;
+  const names = defaultPlanNames(duration);
   return {
     family_code: 'MYUNI_ACCESS',
-    code: 'MYUNI_1_MONTH',
-    duration_months: 1,
-    name_tr: '1 Aylık MyUNI',
-    name_en: '1 Month MyUNI',
+    code: planCodeForDuration(duration),
+    duration_months: duration,
+    ...names,
     description_tr: '',
     description_en: '',
     price: '0',
@@ -50,8 +60,11 @@ function planCodeForDuration(months: PlanDraft['duration_months']): string {
   return `MYUNI_${months}_${months === 1 ? 'MONTH' : 'MONTHS'}`;
 }
 
-function planToDraft(plan: MembershipPlan | null): PlanDraft {
-  if (!plan) return emptyDraft();
+function planToDraft(
+  plan: MembershipPlan | null,
+  unavailableDurations: number[] = []
+): PlanDraft {
+  if (!plan) return emptyDraft(unavailableDurations);
   return {
     family_code: plan.family_code,
     code: plan.code,
@@ -120,6 +133,7 @@ export default function PlanEditor({
   catalog,
   saving,
   canEdit,
+  unavailableDurations = [],
   onSave,
 }: {
   locale: string;
@@ -127,9 +141,12 @@ export default function PlanEditor({
   catalog: MembershipCatalogItem[];
   saving: boolean;
   canEdit: boolean;
+  unavailableDurations?: number[];
   onSave: (payload: { plan: PlanDraft; benefits: MembershipBenefit[] }) => Promise<void>;
 }) {
-  const [draft, setDraft] = useState<PlanDraft>(() => planToDraft(plan));
+  const [draft, setDraft] = useState<PlanDraft>(() =>
+    planToDraft(plan, unavailableDurations)
+  );
   const [activeType, setActiveType] = useState<(typeof RESOURCE_TYPES)[number]>('course');
   const [search, setSearch] = useState('');
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
@@ -139,7 +156,7 @@ export default function PlanEditor({
   const isEditable = canEdit && (!plan || plan.status === 'draft');
 
   useEffect(() => {
-    setDraft(planToDraft(plan));
+    setDraft(planToDraft(plan, unavailableDurations));
     const benefits = plan?.myuni_membership_plan_benefits ?? [];
     setSelectedIds(
       new Set(
@@ -158,7 +175,7 @@ export default function PlanEditor({
     );
     setIncludeCertificates(benefits.some((benefit) => benefit.capability === 'certificate'));
     setSearch('');
-  }, [plan]);
+  }, [plan, unavailableDurations]);
 
   const visibleItems = useMemo(() => {
     const term = search.trim().toLocaleLowerCase(locale);
@@ -236,7 +253,6 @@ export default function PlanEditor({
               {isTr ? 'Süre' : 'Duration'}
               <select
                 value={draft.duration_months}
-                disabled={Boolean(plan)}
                 onChange={(event) => {
                   const duration = Number(event.target.value) as PlanDraft['duration_months'];
                   setDraft((current) => ({
@@ -247,8 +263,17 @@ export default function PlanEditor({
                 }}
                 className="mt-1.5 w-full rounded-lg border border-neutral-300 bg-white px-3 py-2.5 disabled:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-950"
               >
-                {[1, 3, 6].map((months) => (
-                  <option key={months} value={months}>{months} {isTr ? 'ay' : 'months'}</option>
+                {MEMBERSHIP_DURATIONS.map((months) => (
+                  <option
+                    key={months}
+                    value={months}
+                    disabled={unavailableDurations.includes(months)}
+                  >
+                    {months} {isTr ? 'ay' : 'months'}
+                    {unavailableDurations.includes(months)
+                      ? isTr ? ' · başka taslak var' : ' · draft exists'
+                      : ''}
+                  </option>
                 ))}
               </select>
             </label>

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { BadgeCheck, CopyPlus, Loader2, Plus, Rocket, ShieldCheck, Trash2 } from 'lucide-react';
 import PlanEditor from './PlanEditor';
 import type { MembershipCatalogItem, MembershipPlan } from '@/app/lib/memberships/types';
@@ -19,6 +19,7 @@ export default function MembershipPlansPage({
   const [canEdit, setCanEdit] = useState(false);
   const [canPublish, setCanPublish] = useState(false);
   const [message, setMessage] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
+  const editorRef = useRef<HTMLDivElement>(null);
   const isTr = locale === 'tr';
 
   useEffect(() => {
@@ -64,6 +65,28 @@ export default function MembershipPlansPage({
   );
   const publishedCount = plans.filter((plan) => plan.status === 'published').length;
   const draftCount = plans.filter((plan) => plan.status === 'draft').length;
+  const unavailableDurations = useMemo(
+    () =>
+      plans
+        .filter((plan) => plan.status === 'draft' && plan.id !== selectedPlan?.id)
+        .map((plan) => plan.duration_months),
+    [plans, selectedPlan?.id]
+  );
+  const hasAvailableNewDuration = [1, 3, 6].some(
+    (duration) =>
+      !plans.some(
+        (plan) => plan.status === 'draft' && plan.duration_months === duration
+      )
+  );
+
+  const startNewDraft = () => {
+    if (!hasAvailableNewDuration) return;
+    setMessage(null);
+    setSelectedId('new');
+    window.setTimeout(() => {
+      editorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 0);
+  };
 
   const runAction = async (action: () => Promise<Response>, successText: string) => {
     setBusy(true);
@@ -145,8 +168,16 @@ export default function MembershipPlansPage({
         {canEdit && (
           <button
             type="button"
-            onClick={() => setSelectedId('new')}
-            className="inline-flex items-center justify-center gap-2 rounded-lg border border-neutral-300 bg-white px-4 py-2.5 text-sm font-medium hover:border-[#990000] dark:border-neutral-700 dark:bg-neutral-900"
+            disabled={!hasAvailableNewDuration}
+            onClick={startNewDraft}
+            title={
+              hasAvailableNewDuration
+                ? undefined
+                : isTr
+                  ? '1, 3 ve 6 aylık sürelerin her biri için açık bir taslak bulunuyor.'
+                  : 'There is already an open draft for each duration.'
+            }
+            className="inline-flex items-center justify-center gap-2 rounded-lg border border-neutral-300 bg-white px-4 py-2.5 text-sm font-medium hover:border-[#990000] disabled:cursor-not-allowed disabled:opacity-45 dark:border-neutral-700 dark:bg-neutral-900"
           >
             <Plus className="h-4 w-4" /> {isTr ? 'Yeni paket taslağı' : 'New plan draft'}
           </button>
@@ -182,6 +213,27 @@ export default function MembershipPlansPage({
           </span>
         </div>
         <div className="flex gap-3 overflow-x-auto pb-2">
+          {selectedId === 'new' && (
+            <button
+              type="button"
+              className="min-w-[220px] rounded-xl border border-dashed border-[#990000] bg-[#990000]/5 p-4 text-left"
+              onClick={() => editorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+            >
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-lg font-semibold">
+                  {isTr ? 'Yeni paket' : 'New plan'}
+                </span>
+                <span className="rounded-full bg-red-100 px-2 py-0.5 text-xs font-medium text-red-800">
+                  {isTr ? 'kaydedilmedi' : 'unsaved'}
+                </span>
+              </div>
+              <p className="mt-3 text-sm text-neutral-600 dark:text-neutral-300">
+                {isTr
+                  ? 'Süreyi, fiyatı ve hizmetleri seçip taslağı kaydedin.'
+                  : 'Choose duration, price and services, then save the draft.'}
+              </p>
+            </button>
+          )}
           {plans.map((plan) => (
             <button
               type="button"
@@ -220,25 +272,28 @@ export default function MembershipPlansPage({
         </div>
       )}
 
-      <PlanEditor
-        key={selectedPlan?.id ?? 'new'}
-        locale={locale}
-        plan={selectedId === 'new' ? null : selectedPlan}
-        catalog={catalog}
-        saving={busy}
-        canEdit={canEdit}
-        onSave={async (payload) => {
-          const endpoint = selectedPlan ? `/api/memberships/plans/${selectedPlan.id}` : '/api/memberships/plans';
-          await runAction(
-            () => fetch(endpoint, {
-              method: selectedPlan ? 'PATCH' : 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify(payload),
-            }),
-            isTr ? 'Taslak kaydedildi.' : 'Draft saved.'
-          );
-        }}
-      />
+      <div ref={editorRef} className="scroll-mt-6">
+        <PlanEditor
+          key={selectedPlan?.id ?? `new-${unavailableDurations.join('-')}`}
+          locale={locale}
+          plan={selectedId === 'new' ? null : selectedPlan}
+          catalog={catalog}
+          saving={busy}
+          canEdit={canEdit}
+          unavailableDurations={unavailableDurations}
+          onSave={async (payload) => {
+            const endpoint = selectedPlan ? `/api/memberships/plans/${selectedPlan.id}` : '/api/memberships/plans';
+            await runAction(
+              () => fetch(endpoint, {
+                method: selectedPlan ? 'PATCH' : 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload),
+              }),
+              isTr ? 'Taslak kaydedildi.' : 'Draft saved.'
+            );
+          }}
+        />
+      </div>
 
       {(canEdit || canPublish) && selectedPlan && selectedPlan.status !== 'published' && (
         <div className="mt-4 flex flex-wrap justify-end gap-3">
