@@ -17,7 +17,6 @@ import {
   Percent,
 } from 'lucide-react';
 import { useUser } from '@clerk/nextjs';
-import { createClientComponentClient } from '@supabase/auth-helpers-nextjs';
 import AnalyticsParticipationPanel from '@/app/components/analytics/AnalyticsParticipationPanel';
 import AnalyticsDiscountUsagePanel from '@/app/components/analytics/AnalyticsDiscountUsagePanel';
 import AnalyticsOrderLedgerPanel from '@/app/components/analytics/AnalyticsOrderLedgerPanel';
@@ -37,16 +36,6 @@ import {
   normalizeDiscountCode,
   calculateCommissionAmount,
 } from '@/app/lib/influencer/codes';
-
-const supabaseIdentity = createClientComponentClient({
-  supabaseUrl: process.env.NEXT_PUBLIC_SUPABASE_IDENTITY_URL,
-  supabaseKey: process.env.NEXT_PUBLIC_SUPABASE_IDENTITY_PUBLISHABLE_KEY,
-});
-
-const supabaseLearning = createClientComponentClient({
-  supabaseUrl: process.env.NEXT_PUBLIC_SUPABASE_LEARNING_URL,
-  supabaseKey: process.env.NEXT_PUBLIC_SUPABASE_LEARNING_PUBLISHABLE_KEY,
-});
 
 type PeriodKey =
   | 'last7Days'
@@ -136,6 +125,15 @@ interface DailyPoint {
   enrollments: number;
   students: number;
 }
+
+type AnalyticsSnapshot = {
+  orders: OrderRow[];
+  enrollments: EnrollmentRow[];
+  courses: CourseRow[];
+  tiers: TierRow[];
+  discountCodeRows: DiscountCodeRow[];
+  clerkUsers: Map<string, ClerkUserLite>;
+};
 
 interface CourseStat {
   course_id: string;
@@ -966,7 +964,7 @@ export default function AnalyticsPage({
   params: Promise<{ locale: string }>;
 }) {
   const [locale, setLocale] = useState('tr');
-  const [selectedPeriod, setSelectedPeriod] = useState<PeriodKey>('last30Days');
+  const [selectedPeriod, setSelectedPeriod] = useState<PeriodKey>('all');
   const [activeTrendMetric, setActiveTrendMetric] = useState<TrendMetric>('enrollments');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -1001,6 +999,7 @@ export default function AnalyticsPage({
     free_order_count: 0,
     unique_buyers: 0,
   });
+  const analyticsSnapshotRef = useRef<AnalyticsSnapshot | null>(null);
 
   const { isLoaded } = useUser();
   const t = texts[locale as keyof typeof texts] || texts.tr;
@@ -1795,74 +1794,49 @@ export default function AnalyticsPage({
     return map;
   };
 
-  const fetchAllOrders = async (): Promise<OrderRow[]> => {
-    const pageSize = 1000;
-    let from = 0;
-    const all: OrderRow[] = [];
-
-    for (;;) {
-      const { data, error } = await supabaseIdentity
-        .from('orders')
-        .select(
-          'id, orderid, courseid, coursename, amount, discountamount, discountcode, paymentmethod, status, created_at, updated_at, useremail, enrolled, custom_data'
-        )
-        .or(
-          'enrolled.eq.true,status.eq.completed,status.eq.payment_error,status.eq.payment_review,status.eq.processing,paymentmethod.eq.free_discount'
-        )
-        .order('created_at', { ascending: false })
-        .range(from, from + pageSize - 1);
-
-      if (error) throw error;
-      const chunk = (data || []) as OrderRow[];
-      all.push(...chunk);
-      if (chunk.length < pageSize) break;
-      from += pageSize;
-      // safety: avoid runaway loops
-      if (from > 50000) break;
-    }
-
-    return all;
-  };
-
-  const fetchAnalytics = useCallback(async () => {
+  const fetchAnalytics = useCallback(async (force = false) => {
     setLoading(true);
     setError(null);
 
     try {
-      const [orders, enrollmentsResult, coursesResult, tiersResult, metaRes] =
-        await Promise.all([
-          fetchAllOrders(),
-          supabaseIdentity
-            .from('myuni_enrollments')
-            .select(
-              'course_id, user_id, enrolled_at, progress_percentage, tier_id'
-            )
-            .eq('is_active', true),
-          supabaseLearning.from('myuni_courses').select('id, title, is_active, price, original_price'),
-          supabaseLearning
-            .from('myuni_course_tiers')
-            .select('id, course_id, title, is_full_course, price, original_price'),
-          fetch('/api/analytics/meta')
-            .then(async (res) => {
-              const json = await res.json().catch(() => ({}));
-              return { ok: res.ok, json };
-            })
-            .catch((err) => {
-              console.warn('analytics/meta fetch failed:', err);
-              return { ok: false, json: {} };
-            }),
-        ]);
-
-      if (enrollmentsResult.error) throw enrollmentsResult.error;
-      if (coursesResult.error) throw coursesResult.error;
-
-      const enrollments = (enrollmentsResult.data || []) as EnrollmentRow[];
-      const courses = (coursesResult.data || []) as CourseRow[];
-      const tiers = (tiersResult.data || []) as TierRow[];
-
-      if (tiersResult.error) {
-        console.warn('Tiers fetch skipped:', tiersResult.error.message);
+      if (!force && analyticsSnapshotRef.current) {
+        const snapshot = analyticsSnapshotRef.current;
+        processData(
+          snapshot.orders,
+          snapshot.enrollments,
+          snapshot.courses,
+          selectedPeriod,
+          snapshot.tiers,
+          snapshot.discountCodeRows,
+          snapshot.clerkUsers
+        );
+        return;
       }
+
+      const [dataRes, metaRes] = await Promise.all([
+        fetch('/api/analytics/data', { cache: 'no-store' }).then(async (res) => ({
+          ok: res.ok,
+          json: await res.json().catch(() => ({})),
+        })),
+        fetch('/api/analytics/meta', { cache: 'no-store' })
+          .then(async (res) => ({
+            ok: res.ok,
+            json: await res.json().catch(() => ({})),
+          }))
+          .catch((err) => {
+            console.warn('analytics/meta fetch failed:', err);
+            return { ok: false, json: {} };
+          }),
+      ]);
+
+      if (!dataRes.ok) {
+        throw new Error(dataRes.json?.error || t.error);
+      }
+
+      const orders = (dataRes.json?.orders || []) as OrderRow[];
+      const enrollments = (dataRes.json?.enrollments || []) as EnrollmentRow[];
+      const courses = (dataRes.json?.courses || []) as CourseRow[];
+      const tiers = (dataRes.json?.tiers || []) as TierRow[];
 
       const discountCodeRows = (
         metaRes.ok && Array.isArray(metaRes.json?.discountCodes)
@@ -1897,6 +1871,15 @@ export default function AnalyticsPage({
           });
         });
       }
+
+      analyticsSnapshotRef.current = {
+        orders,
+        enrollments,
+        courses,
+        tiers,
+        discountCodeRows,
+        clerkUsers,
+      };
 
       processData(
         orders,
@@ -2013,7 +1996,7 @@ export default function AnalyticsPage({
             ))}
             <button
               type="button"
-              onClick={fetchAnalytics}
+              onClick={() => void fetchAnalytics(true)}
               className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-white dark:bg-neutral-800 border border-neutral-200 dark:border-neutral-700 text-sm"
             >
               <RefreshCw className="w-4 h-4" />

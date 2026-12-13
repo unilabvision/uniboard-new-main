@@ -1,51 +1,8 @@
 import { NextResponse } from 'next/server';
 import { auth } from '@clerk/nextjs/server';
 import { clerkClient } from '@clerk/nextjs/server';
-import { createClient } from '@supabase/supabase-js';
 import { normalizeDiscountCode } from '@/app/lib/influencer/codes';
-
-function getAdminSupabase() {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_IDENTITY_URL;
-  const key = process.env.SUPABASE_IDENTITY_SECRET_KEY;
-  if (!url || !key) throw new Error('Database configuration missing');
-  return createClient(url, key, {
-    auth: { autoRefreshToken: false, persistSession: false },
-  });
-}
-
-async function requireAnalyticsAccess(userId: string) {
-  const supabase = getAdminSupabase();
-  const { loadUserAccessRows, resolveMembershipFromRows, hasFeature } =
-    await import('@/app/lib/moduleAccess/rbac');
-  let rows: Awaited<ReturnType<typeof loadUserAccessRows>>;
-  try {
-    rows = await loadUserAccessRows(supabase, userId);
-  } catch (e) {
-    return {
-      ok: false as const,
-      status: 500,
-      error: e instanceof Error ? e.message : 'Error',
-      supabase,
-    };
-  }
-
-  const resolved = resolveMembershipFromRows(rows, 'analytics');
-  const hasModule = resolved.isSuperAdmin || Boolean(resolved.membership);
-
-  if (!hasModule) {
-    return { ok: false as const, status: 403, error: 'Forbidden', supabase };
-  }
-
-  // Overview capability when RBAC is set; legacy full access passes
-  if (
-    !hasFeature(resolved.membership, 'overview', resolved.isSuperAdmin) &&
-    resolved.membership?.accessLevel != null
-  ) {
-    return { ok: false as const, status: 403, error: 'Forbidden', supabase };
-  }
-
-  return { ok: true as const, status: 200, error: null, supabase };
-}
+import { requireAnalyticsAccess } from '@/app/api/analytics/_helpers';
 
 /**
  * GET /api/analytics/meta
@@ -66,7 +23,7 @@ export async function GET() {
       );
     }
 
-    const { data: codes, error: codesError } = await access.supabase
+    const { data: codes, error: codesError } = await access.identity
       .from('discount_codes')
       .select(
         'id, code, discount_amount, discount_type, influencer_id, commission, max_usage, usage_count, is_used, valid_until, applicable_courses, created_at'
