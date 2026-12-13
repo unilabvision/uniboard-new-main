@@ -2,16 +2,18 @@ import { NextRequest, NextResponse } from 'next/server';
 import {
   isMembershipPayloadTooLarge,
   requireMembershipsCapability,
+  validateMembershipBenefitResources,
   validateMembershipBenefitsPayload,
   validateMembershipPlanPayload,
 } from '@/app/api/memberships/_helpers';
+import { getLmsServiceSupabase } from '@/app/api/lms/_helpers';
 import type { MembershipBenefit } from '@/app/lib/memberships/types';
 
 export async function PATCH(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const access = await requireMembershipsCapability('edit', { superAdminOnly: true });
+  const access = await requireMembershipsCapability('edit');
   if (access.error || !access.supabase || !access.userId) {
     return NextResponse.json({ error: access.error }, { status: access.status });
   }
@@ -36,6 +38,20 @@ export async function PATCH(
     );
   }
 
+  let resourceValidationError: string | null;
+  try {
+    resourceValidationError = await validateMembershipBenefitResources(body.benefits, {
+      identity: access.supabase,
+      learning: getLmsServiceSupabase(),
+    });
+  } catch (error) {
+    console.error('[memberships] resource validation failed', error);
+    return NextResponse.json({ error: 'Membership resources could not be validated' }, { status: 500 });
+  }
+  if (resourceValidationError) {
+    return NextResponse.json({ error: resourceValidationError }, { status: 400 });
+  }
+
   const { data, error } = await access.supabase.rpc('myuni_membership_save_draft', {
     p_plan_id: id,
     p_payload: body.plan,
@@ -51,7 +67,7 @@ export async function DELETE(
   _request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const access = await requireMembershipsCapability('edit', { superAdminOnly: true });
+  const access = await requireMembershipsCapability('edit');
   if (access.error || !access.supabase || !access.userId) {
     return NextResponse.json({ error: access.error }, { status: access.status });
   }

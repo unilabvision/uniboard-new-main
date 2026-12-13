@@ -278,9 +278,8 @@ export default function PlanEditor({
               {isTr ? 'Para' : 'Currency'}
               <input
                 value={draft.currency}
-                maxLength={3}
-                onChange={(event) => update('currency', event.target.value.toUpperCase())}
-                className="mt-1.5 w-full rounded-lg border border-neutral-300 bg-white px-3 py-2.5 dark:border-neutral-700 dark:bg-neutral-950"
+                disabled
+                className="mt-1.5 w-full rounded-lg border border-neutral-300 bg-neutral-100 px-3 py-2.5 dark:border-neutral-700 dark:bg-neutral-900"
               />
             </label>
           </div>

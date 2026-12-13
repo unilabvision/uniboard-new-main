@@ -167,7 +167,10 @@ const RPC_DATABASES: Readonly<Record<string, SupabaseDatabase>> = {
   get_course_rating_summary: 'learning',
   get_public_campaign: 'identity',
   match_case_result_with_user: 'learning',
+  myuni_membership_clone_plan: 'identity',
   myuni_membership_deliver_pass: 'identity',
+  myuni_membership_publish_plan: 'identity',
+  myuni_membership_save_draft: 'identity',
 };
 
 export function databaseForRpc(fn: string): SupabaseDatabase {

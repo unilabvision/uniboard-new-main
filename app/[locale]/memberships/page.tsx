@@ -16,7 +16,8 @@ export default function MembershipPlansPage({
   const [selectedId, setSelectedId] = useState<string | 'new' | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
-  const [canManage, setCanManage] = useState(false);
+  const [canEdit, setCanEdit] = useState(false);
+  const [canPublish, setCanPublish] = useState(false);
   const [message, setMessage] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
   const isTr = locale === 'tr';
 
@@ -34,17 +35,20 @@ export default function MembershipPlansPage({
     if (!plansResponse.ok) throw new Error(plansBody.error || 'Plans could not be loaded');
     if (!catalogResponse.ok) throw new Error(catalogBody.error || 'Catalog could not be loaded');
     const nextPlans = (plansBody.plans ?? []) as MembershipPlan[];
-    const nextCanManage = plansBody.permissions?.canManage === true;
+    const nextCanEdit =
+      plansBody.permissions?.canEdit === true || plansBody.permissions?.canManage === true;
+    const nextCanPublish = plansBody.permissions?.canPublish === true;
     setPlans(nextPlans);
     setCatalog(catalogBody.items ?? []);
-    setCanManage(nextCanManage);
+    setCanEdit(nextCanEdit);
+    setCanPublish(nextCanPublish);
     setSelectedId((current) => {
       if (preferredId && nextPlans.some((plan) => plan.id === preferredId)) return preferredId;
       if (current === 'new') return current;
       if (current && nextPlans.some((plan) => plan.id === current)) return current;
       return nextPlans.find((plan) => plan.status === 'draft')?.id
         ?? nextPlans[0]?.id
-        ?? (nextCanManage ? 'new' : null);
+        ?? (nextCanEdit ? 'new' : null);
     });
   };
 
@@ -138,7 +142,7 @@ export default function MembershipPlansPage({
               : 'Manage pricing and included services for 1, 3 and 6 month plans, then publish the ready draft to MyUNI.'}
           </p>
         </div>
-        {canManage && (
+        {canEdit && (
           <button
             type="button"
             onClick={() => setSelectedId('new')}
@@ -204,7 +208,7 @@ export default function MembershipPlansPage({
             <ShieldCheck className="h-5 w-5" />
             {isTr ? 'Bu sürüm yayında ve satın alınmış hakları korumak için salt okunur.' : 'This version is live and read-only to preserve purchased rights.'}
           </div>
-          {canManage && <button
+          {canEdit && <button
             type="button"
             disabled={busy}
             onClick={() => clonePlan(selectedPlan)}
@@ -222,7 +226,7 @@ export default function MembershipPlansPage({
         plan={selectedId === 'new' ? null : selectedPlan}
         catalog={catalog}
         saving={busy}
-        canEdit={canManage}
+        canEdit={canEdit}
         onSave={async (payload) => {
           const endpoint = selectedPlan ? `/api/memberships/plans/${selectedPlan.id}` : '/api/memberships/plans';
           await runAction(
@@ -236,9 +240,9 @@ export default function MembershipPlansPage({
         }}
       />
 
-      {canManage && selectedPlan && selectedPlan.status !== 'published' && (
+      {(canEdit || canPublish) && selectedPlan && selectedPlan.status !== 'published' && (
         <div className="mt-4 flex flex-wrap justify-end gap-3">
-          <button
+          {canEdit && <button
             type="button"
             disabled={busy}
             onClick={() => deletePlan(selectedPlan)}
@@ -246,8 +250,8 @@ export default function MembershipPlansPage({
           >
             <Trash2 className="h-4 w-4" />
             {isTr ? 'Bu sürümü sil' : 'Delete this version'}
-          </button>
-          {selectedPlan.status === 'draft' && (
+          </button>}
+          {canPublish && selectedPlan.status === 'draft' && (
             <button
               type="button"
               disabled={busy || selectedPlan.myuni_membership_plan_benefits.length === 0}

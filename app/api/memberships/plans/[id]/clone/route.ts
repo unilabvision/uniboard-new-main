@@ -5,7 +5,7 @@ export async function POST(
   _request: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const access = await requireMembershipsCapability('edit', { superAdminOnly: true });
+  const access = await requireMembershipsCapability('edit');
   if (access.error || !access.supabase || !access.userId) {
     return NextResponse.json({ error: access.error }, { status: access.status });
   }
