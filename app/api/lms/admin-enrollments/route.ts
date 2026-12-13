@@ -148,6 +148,10 @@ export async function POST(request: NextRequest) {
     (row) => row.is_active !== false
   );
 
+  if (body.includeDetails !== true) {
+    return NextResponse.json({ enrollments, count: enrollments.length });
+  }
+
   const enrollmentCourseIds = [
     ...new Set(enrollments.map((row) => row.course_id).filter(Boolean)),
   ];

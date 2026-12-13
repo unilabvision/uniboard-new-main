@@ -463,7 +463,7 @@ export async function getEnrollmentOverview(options?: {
   const res = await fetch('/api/lms/admin-enrollments', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(options?.courseId ? { courseId: options.courseId } : {}),
+    body: JSON.stringify({ courseId: options?.courseId, includeDetails: true }),
   });
   const json = await res.json();
   if (!res.ok) throw new Error(json.error || 'Enrollment fetch failed');

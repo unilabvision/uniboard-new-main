@@ -1,13 +1,12 @@
 'use client';
 
-import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { 
   BookOpen, Award, Clock, 
   CheckCircle, Users,
   Search, X
 } from 'lucide-react';
-import { useUser, useAuth } from '@clerk/nextjs';
-import { createBrowserClerkLmsClient } from '@/app/lib/supabase/clerkLmsClient';
+import { useUser } from '@clerk/nextjs';
 import Image from 'next/image';
 import {
   getEnrollmentOverview,
@@ -842,13 +841,7 @@ export default function ProgressAnalyticsPage() {
   const fetchAbortRef = useRef<AbortController | null>(null);
   const selectedCourseRef = useRef<string | null>(null);
 
-  // Clerk + LMS Supabase via JWT template (NEXT_PUBLIC_CLERK_JWT_TEMPLATE)
   const { user: clerkUser, isLoaded } = useUser();
-  const { getToken } = useAuth();
-  const supabase = useMemo(
-    () => createBrowserClerkLmsClient(getToken),
-    [getToken]
-  );
 
   const locale = 'tr'; // You can get this from params or context
   const t = texts[locale as keyof typeof texts] || texts.tr;
@@ -863,65 +856,57 @@ export default function ProgressAnalyticsPage() {
         
         console.log('Fetching courses overview for instructor:', clerkUser.id);
         
-        // Fetch all courses (you might want to filter by instructor)
-        const { data: coursesData, error: coursesError } = await supabase
-          .from('myuni_courses')
-          .select(`
-            id,
-            title,
-            slug,
-            thumbnail_url,
-            instructor_name,
-            is_active
-          `)
-          .eq('is_active', true);
-        
-        if (coursesError) {
-          throw coursesError;
-        }
-        
-        console.log('Courses data:', coursesData);
-        
-        if (!coursesData || coursesData.length === 0) {
+        const [coursesResponse, enrollmentsResponse] = await Promise.all([
+          fetch('/api/lms/courses/manage', { cache: 'no-store' }),
+          fetch('/api/lms/admin-enrollments', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({}),
+          }),
+        ]);
+        const coursesJson = await coursesResponse.json();
+        const enrollmentsJson = await enrollmentsResponse.json();
+        if (!coursesResponse.ok) throw new Error(coursesJson.error || 'Courses fetch failed');
+        if (!enrollmentsResponse.ok) throw new Error(enrollmentsJson.error || 'Enrollment fetch failed');
+
+        const coursesData = (coursesJson.courses || []).filter(
+          (course: { is_active: boolean }) => course.is_active === true
+        ) as Array<{
+          id: string;
+          title: string;
+          slug: string;
+          thumbnail_url: string | null;
+          instructor_name: string | null;
+        }>;
+        if (coursesData.length === 0) {
           setCoursesOverview([]);
           return;
         }
 
         const courseIds = coursesData.map((course) => course.id);
-
-        const [lessonsResult, enrollmentsResponse] = await Promise.all([
-          supabase
-            .from('myuni_course_lessons')
-            .select(`
-              id,
-              myuni_course_sections!inner (
-                course_id
-              )
-            `)
-            .in('myuni_course_sections.course_id', courseIds),
-          fetch('/api/lms/admin-enrollments', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ courseIds }),
-          }),
-        ]);
-
-        if (lessonsResult.error) throw lessonsResult.error;
-
-        const enrollmentsJson = await enrollmentsResponse.json();
-        if (!enrollmentsResponse.ok) {
-          throw new Error(enrollmentsJson.error || 'Enrollment fetch failed');
-        }
-
         const enrollmentsData = (enrollmentsJson.enrollments || []) as Array<{
           course_id: string;
           user_id: string;
           enrolled_at: string | null;
           progress_percentage: number | null;
         }>;
+        const allUserIds = [...new Set(enrollmentsData.map((enrollment) => enrollment.user_id))];
+        const progressResponse = await fetch('/api/lms/admin-course-progress', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ courseIds, userIds: allUserIds }),
+        });
+        const progressJson = await progressResponse.json();
+        if (!progressResponse.ok) throw new Error(progressJson.error || 'Progress fetch failed');
+        const lessonsData = (progressJson.lessons || []) as Array<{
+          id: string;
+          myuni_course_sections?:
+            | { course_id: string }
+            | Array<{ course_id: string }>;
+        }>;
 
         const lessonsByCourse = new Map<string, string[]>();
-        (lessonsResult.data || []).forEach((lesson) => {
+        lessonsData.forEach((lesson) => {
           const section = Array.isArray(lesson.myuni_course_sections)
             ? lesson.myuni_course_sections[0]
             : lesson.myuni_course_sections;
@@ -943,24 +928,14 @@ export default function ProgressAnalyticsPage() {
           enrollmentsByCourse.set(enrollment.course_id, list);
         });
 
-        const allLessonIds = [...new Set((lessonsResult.data || []).map((lesson) => lesson.id))];
-        const allUserIds = [...new Set((enrollmentsData || []).map((enrollment) => enrollment.user_id))];
-
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        let allProgressData: any[] = [];
-        if (allLessonIds.length > 0 && allUserIds.length > 0) {
-          const progressResponse = await fetch('/api/lms/admin-course-progress', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ courseIds, userIds: allUserIds }),
-          });
-          const progressJson = await progressResponse.json();
-          if (progressResponse.ok) {
-            allProgressData = progressJson.progress || [];
-          } else {
-            console.error('Progress overview fetch failed:', progressJson.error);
-          }
-        }
+        const allProgressData = (progressJson.progress || []) as Array<{
+          user_id: string;
+          lesson_id: string;
+          is_completed: boolean;
+          watch_time_seconds: number | null;
+          quiz_score: number | null;
+          updated_at: string | null;
+        }>;
 
         const lessonToCourse = new Map<string, string>();
         lessonsByCourse.forEach((lessonIds, courseId) => {
@@ -1030,7 +1005,7 @@ export default function ProgressAnalyticsPage() {
               quizScores.push(progress.quiz_score);
             }
 
-            if (!lastActivity || progress.updated_at > lastActivity) {
+            if (!lastActivity || progress.updated_at && progress.updated_at > lastActivity) {
               lastActivity = progress.updated_at;
             }
           });

@@ -250,7 +250,7 @@ export async function POST(request: NextRequest) {
   const lessonRows = lessons || [];
   const lessonIds = lessonRows.map((l) => l.id);
 
-  if (lessonIds.length === 0) {
+  if (lessonIds.length === 0 || (Array.isArray(body.userIds) && userIds.length === 0)) {
     return NextResponse.json({ lessons: lessonRows, progress: [] });
   }
 
