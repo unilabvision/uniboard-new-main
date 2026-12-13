@@ -8,18 +8,7 @@ import {
   Star, Users, DollarSign, Download, RefreshCw, AlertCircle
 } from 'lucide-react';
 import { useUser } from '@clerk/nextjs';
-import { createClientComponentClient } from '@supabase/auth-helpers-nextjs';
-
-// Supabase clients
-const supabaseMain = createClientComponentClient({
-  supabaseUrl: process.env.NEXT_PUBLIC_SUPABASE_IDENTITY_URL,
-  supabaseKey: process.env.NEXT_PUBLIC_SUPABASE_IDENTITY_PUBLISHABLE_KEY,
-});
-
-const supabaseProfiles = createClientComponentClient({
-  supabaseUrl: process.env.NEXT_PUBLIC_SUPABASE_IDENTITY_URL,
-  supabaseKey: process.env.NEXT_PUBLIC_SUPABASE_IDENTITY_PUBLISHABLE_KEY,
-});
+import { fetchInfluencerData, type InfluencerDataCode } from '@/app/lib/influencer/client';
 
 // Types
 type PeriodKey = 'last7Days' | 'last30Days' | 'thisMonth' | 'lastMonth' | 'thisYear';
@@ -604,13 +593,8 @@ const PerformanceContent = ({ locale }: { locale: string }) => {
     setError(null);
     
     try {
-      // Get user's discount codes
-      const { data: userCodes, error: codesError } = await supabaseMain
-        .from('discount_codes')
-        .select('*')
-        .eq('influencer_id', currentUser.id);
-
-      if (codesError) throw codesError;
+      const { codes: userCodes, orders: ordersData } =
+        await fetchInfluencerData<{ codes: InfluencerDataCode[]; orders: SaleRecord[] }>('analytics');
 
       if (!userCodes || userCodes.length === 0) {
         setSales([]);
@@ -633,18 +617,6 @@ const PerformanceContent = ({ locale }: { locale: string }) => {
         setLoading(false);
         return;
       }
-
-      const userDiscountCodes = userCodes.map(code => code.code);
-
-      // Get orders with these discount codes
-      const { data: ordersData, error: ordersError } = await supabaseMain
-        .from('orders')
-        .select('*')
-        .eq('enrolled', true)
-        .in('discountcode', userDiscountCodes)
-        .order('created_at', { ascending: false });
-
-      if (ordersError) throw ordersError;
 
       if (!ordersData || ordersData.length === 0) {
         setSales([]);
@@ -822,35 +794,12 @@ const PerformanceContent = ({ locale }: { locale: string }) => {
     const getCurrentUser = async () => {
       if (!isLoaded || !clerkUser) return;
 
-      try {
-        const { data: profile } = await supabaseProfiles
-          .from('user_profiles')
-          .select('*')
-          .eq('clerk_id', clerkUser.id)
-          .single();
-        
-        setCurrentUser({
-          id: clerkUser.id,
-          name: profile?.first_name && profile?.last_name 
-            ? `${profile.first_name} ${profile.last_name}`
-            : profile?.first_name 
-            || clerkUser.fullName 
-            || clerkUser.firstName 
-            || clerkUser.emailAddresses[0]?.emailAddress?.split('@')[0] 
-            || 'Kullanıcı',
-          email: profile?.email || clerkUser.emailAddresses[0]?.emailAddress || '',
-          commission_rate: 15,
-          userType: profile?.user_type
-        });
-      } catch (error) {
-        console.error('Error getting user profile:', error);
-        setCurrentUser({
-          id: clerkUser.id,
-          name: clerkUser.fullName || clerkUser.firstName || 'Kullanıcı',
-          email: clerkUser.emailAddresses[0]?.emailAddress || '',
-          commission_rate: 15
-        });
-      }
+      setCurrentUser({
+        id: clerkUser.id,
+        name: clerkUser.fullName || clerkUser.firstName || clerkUser.emailAddresses[0]?.emailAddress?.split('@')[0] || 'Kullanıcı',
+        email: clerkUser.emailAddresses[0]?.emailAddress || '',
+        commission_rate: 15,
+      });
     };
 
     getCurrentUser();

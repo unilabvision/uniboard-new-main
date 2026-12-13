@@ -7,14 +7,6 @@ import {
   Video, File, Folder, Star, Grid, List, RefreshCw, X,
   Check, ZoomIn, AlertCircle
 } from 'lucide-react';
-import { createClientComponentClient } from '@supabase/auth-helpers-nextjs';
-
-// Supabase client
-const supabaseMain = createClientComponentClient({
-  supabaseUrl: process.env.NEXT_PUBLIC_SUPABASE_LEARNING_URL,
-  supabaseKey: process.env.NEXT_PUBLIC_SUPABASE_LEARNING_PUBLISHABLE_KEY 
-});
-
 // Types
 interface Document {
   id: string;
@@ -618,14 +610,10 @@ const DocumentsContent = () => {
       setLoading(true);
       setError(null);
 
-      const { data: documentsData, error: documentsError } = await supabaseMain
-        .from('myuni_documents')
-        .select('*')
-        .order('created_at', { ascending: false });
-
-      if (documentsError) {
-        throw documentsError;
-      }
+      const response = await fetch('/api/influencer/documents', { cache: 'no-store' });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || t.error);
+      const documentsData = result.documents as Document[];
 
       const processedDocuments = documentsData?.map(doc => ({
         ...doc,
@@ -749,14 +737,12 @@ const DocumentsContent = () => {
   const handleDownload = async (document: Document) => {
     try {
       // Update download count
-      const { error: updateError } = await supabaseMain
-        .from('myuni_documents')
-        .update({ downloads: document.downloads + 1 })
-        .eq('id', document.id);
-
-      if (updateError) {
-        console.error('Error updating download count:', updateError);
-      }
+      const response = await fetch('/api/influencer/documents', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: document.id }),
+      });
+      if (!response.ok) throw new Error('Download could not be recorded');
 
       // Download file
       if (document.file_url) {

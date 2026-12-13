@@ -9,19 +9,8 @@ import {
 } from 'lucide-react';
 import { useUser } from '@clerk/nextjs';
 import { useParams } from 'next/navigation';
-import { createClientComponentClient } from '@supabase/auth-helpers-nextjs';
+import { fetchInfluencerData } from '@/app/lib/influencer/client';
 import Link from 'next/link';
-
-// Supabase clients
-const supabaseMain = createClientComponentClient({
-  supabaseUrl: process.env.NEXT_PUBLIC_SUPABASE_IDENTITY_URL,
-  supabaseKey: process.env.NEXT_PUBLIC_SUPABASE_IDENTITY_PUBLISHABLE_KEY,
-});
-
-const supabaseProfiles = createClientComponentClient({
-  supabaseUrl: process.env.NEXT_PUBLIC_SUPABASE_IDENTITY_URL,
-  supabaseKey: process.env.NEXT_PUBLIC_SUPABASE_IDENTITY_PUBLISHABLE_KEY
-});
 
 // Types
 interface Campaign {
@@ -662,6 +651,7 @@ export default function CampaignsPage() {
   const [activeFilter, setActiveFilter] = useState('all');
   const [selectedCampaign, setSelectedCampaign] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<{ message: string; show: boolean }>({ message: '', show: false });
 
   // Clerk user hook
@@ -688,40 +678,12 @@ export default function CampaignsPage() {
         return;
       }
 
-      try {
-        console.log('Clerk user found:', clerkUser.id);
-        
-        const { data: profile, error: profileError } = await supabaseProfiles
-          .from('user_profiles')
-          .select('*')
-          .eq('clerk_id', clerkUser.id)
-          .single();
-        
-        console.log('Profile data:', profile, 'Error:', profileError);
-        
-        setCurrentUser({
-          id: clerkUser.id,
-          name: profile?.first_name && profile?.last_name 
-            ? `${profile.first_name} ${profile.last_name}`
-            : profile?.first_name 
-            || clerkUser.fullName 
-            || clerkUser.firstName 
-            || clerkUser.emailAddresses[0]?.emailAddress?.split('@')[0] 
-            || 'Kullanıcı',
-          email: profile?.email || clerkUser.emailAddresses[0]?.emailAddress || '',
-          commission_rate: 15,
-          userType: profile?.user_type
-        });
-      } catch (error) {
-        console.error('Error getting user profile:', error);
-        
-        setCurrentUser({
-          id: clerkUser.id,
-          name: clerkUser.fullName || clerkUser.firstName || 'Kullanıcı',
-          email: clerkUser.emailAddresses[0]?.emailAddress || '',
-          commission_rate: 15
-        });
-      }
+      setCurrentUser({
+        id: clerkUser.id,
+        name: clerkUser.fullName || clerkUser.firstName || clerkUser.emailAddresses[0]?.emailAddress?.split('@')[0] || 'Kullanıcı',
+        email: clerkUser.emailAddresses[0]?.emailAddress || '',
+        commission_rate: 15,
+      });
     };
 
     getCurrentUser();
@@ -733,50 +695,15 @@ export default function CampaignsPage() {
       if (!currentUser) return;
       
       try {
+        setError(null);
         console.log('Fetching data for user:', currentUser.id);
         
-        // Fetch campaigns
-        const { data: campaignsData, error: campaignsError } = await supabaseMain
-          .from('campaigns')
-          .select('*')
-          .eq('influencer_id', currentUser.id)
-          .order('created_at', { ascending: false });
-        
-        console.log('Fetched campaigns:', campaignsData, 'Error:', campaignsError);
-        
-        // Fetch discount codes with campaign info and commission
-        const { data: codesData, error: codesError } = await supabaseMain
-          .from('discount_codes')
-          .select(`
-            *,
-            campaign:campaigns(*)
-          `)
-          .eq('influencer_id', currentUser.id)
-          .order('created_at', { ascending: false });
-        
-        console.log('Fetched codes:', codesData, 'Error:', codesError);
-        
-        if (campaignsError) {
-          console.error('Error fetching campaigns:', campaignsError);
-          setCampaigns([]);
-        } else {
-          setCampaigns(campaignsData || []);
-        }
-
-        if (codesError) {
-          console.error('Error fetching codes:', codesError);
-          setDiscountCodes([]);
-        } else {
-          // Eğer commission alanı yoksa varsayılan 15; tek kullanım max_usage=1
-          const processedCodes = (codesData || []).map((code) => ({
-            ...code,
-            commission: code.commission || 15,
-            is_one_time: Number(code.max_usage) === 1,
-          }));
-          setDiscountCodes(processedCodes);
-        }
+        const { campaigns, codes } = await fetchInfluencerData<{ campaigns: Campaign[]; codes: DiscountCode[] }>('campaigns');
+        setCampaigns(campaigns);
+        setDiscountCodes(codes);
       } catch (error) {
         console.error('Catch error:', error);
+        setError(error instanceof Error ? error.message : t.error);
         setCampaigns([]);
         setDiscountCodes([]);
       } finally {
@@ -785,7 +712,7 @@ export default function CampaignsPage() {
     };
 
     fetchData();
-  }, [currentUser]);
+  }, [currentUser, t.error]);
 
   // Filter data based on active tab and filters
   const getFilteredData = () => {
@@ -933,6 +860,7 @@ export default function CampaignsPage() {
   return (
     <div className="min-h-screen bg-neutral-50 dark:bg-neutral-900 py-8 sm:py-12">
       <div className="max-w-full xl:max-w-[1500px] 2xl:max-w-[1700px] mx-auto px-4 sm:px-6 lg:px-8 xl:px-12">
+        {error && <div role="alert" className="mb-6 rounded-lg border border-red-200 bg-red-50 p-4 text-red-700 dark:border-red-800 dark:bg-red-900/20 dark:text-red-300">{error}</div>}
         {/* Header */}
         <div className="mb-8">
           <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between">

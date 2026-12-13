@@ -168,9 +168,54 @@ export async function POST(request: NextRequest) {
     orders = (orderRows || []) as Array<Record<string, unknown>>;
   }
 
+  const learning = authResult.learningSupabase!;
+  const userIds = [...new Set(enrollments.map(row => row.user_id).filter(Boolean))];
+  let courses: Record<string, unknown>[] = [];
+  let lessons: Record<string, unknown>[] = [];
+  let tiers: Record<string, unknown>[] = [];
+  let tierSessions: Record<string, unknown>[] = [];
+  let progress: Record<string, unknown>[] = [];
+
+  if (enrollmentCourseIds.length > 0) {
+    const [coursesResult, lessonsResult, tiersResult] = await Promise.all([
+      learning.from('myuni_courses').select('id, title, slug').in('id', enrollmentCourseIds),
+      learning.from('myuni_course_lessons').select(`
+        id, title, lesson_type, order_index,
+        myuni_course_sections!inner (id, title, order_index, course_id)
+      `).in('myuni_course_sections.course_id', enrollmentCourseIds),
+      learning.from('myuni_course_tiers').select('id, course_id, title, slug, is_full_course, session_labels, is_active').in('course_id', enrollmentCourseIds),
+    ]);
+    const contentError = coursesResult.error || lessonsResult.error;
+    if (contentError) return NextResponse.json({ error: contentError.message }, { status: 500 });
+    if (tiersResult.error) console.warn('Course tiers fetch skipped:', tiersResult.error.message);
+    courses = coursesResult.data || [];
+    lessons = lessonsResult.data || [];
+    tiers = tiersResult.data || [];
+
+    const tierIds = tiers.map(row => String(row.id)).filter(Boolean);
+    const lessonIds = lessons.map(row => String(row.id)).filter(Boolean);
+    const [sessionsResult, progressResult] = await Promise.all([
+      tierIds.length
+        ? learning.from('myuni_tier_sessions').select('tier_id, order_index, myuni_live_sessions (id, title, session_number)').in('tier_id', tierIds)
+        : Promise.resolve({ data: [], error: null }),
+      lessonIds.length && userIds.length
+        ? learning.from('myuni_user_progress').select('user_id, lesson_id, is_completed, watch_time_seconds, quiz_score, updated_at').in('lesson_id', lessonIds).in('user_id', userIds)
+        : Promise.resolve({ data: [], error: null }),
+    ]);
+    if (sessionsResult.error) console.warn('Tier sessions fetch skipped:', sessionsResult.error.message);
+    if (progressResult.error) return NextResponse.json({ error: progressResult.error.message }, { status: 500 });
+    tierSessions = sessionsResult.data || [];
+    progress = progressResult.data || [];
+  }
+
   return NextResponse.json({
     enrollments,
     orders,
+    courses,
+    lessons,
+    tiers,
+    tierSessions,
+    progress,
     count: enrollments.length,
   });
 }

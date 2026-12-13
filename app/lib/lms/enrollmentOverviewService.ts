@@ -457,8 +457,7 @@ export async function getEnrollmentOverview(options?: {
     throw new Error('getEnrollmentOverview must be called from the browser');
   }
 
-  // Identity data is loaded through the authenticated admin API. The browser
-  // client below is scoped to Learning and must never query Identity tables.
+  // Enrollment, payment, course and progress data are read by the authenticated API.
   let enrollments: EnrollmentRow[] = [];
   let orderRows: OrderRow[] = [];
   const res = await fetch('/api/lms/admin-enrollments', {
@@ -475,79 +474,34 @@ export async function getEnrollmentOverview(options?: {
 
   if (enrollments.length === 0) return [];
 
-  const courseIds = [...new Set(enrollments.map((e) => e.course_id))];
   const userIds = [...new Set(enrollments.map((e) => e.user_id))];
-
-  const [
-    { data: courses, error: coursesError },
-    { data: lessons, error: lessonsError },
-    { data: tiers, error: tiersError },
-  ] = await Promise.all([
-    supabase.from('myuni_courses').select('id, title, slug').in('id', courseIds),
-    supabase
-      .from('myuni_course_lessons')
-      .select(`
-        id,
-        title,
-        lesson_type,
-        order_index,
-        myuni_course_sections!inner (
-          id,
-          title,
-          order_index,
-          course_id
-        )
-      `)
-      .in('myuni_course_sections.course_id', courseIds),
-    supabase
-      .from('myuni_course_tiers')
-      .select('id, course_id, title, slug, is_full_course, session_labels, is_active')
-      .in('course_id', courseIds),
-  ]);
-
-  if (coursesError) throw coursesError;
-  if (lessonsError) throw lessonsError;
-  // tiers table may be empty for non-packaged courses; treat query errors as empty
-  if (tiersError) {
-    console.warn('Course tiers fetch skipped:', tiersError.message);
-  }
+  const courses = (json.courses || []) as Array<{ id: string; title: string; slug: string }>;
+  const lessons = (json.lessons || []) as LessonRow[];
+  const tiers = (json.tiers || []) as CourseTierRow[];
+  const tierSessions = (json.tierSessions || []) as TierSessionRow[];
+  const progressRows = (json.progress || []) as Array<{
+    user_id: string;
+    lesson_id: string;
+    is_completed: boolean | null;
+    watch_time_seconds: number | null;
+    quiz_score: number | null;
+    updated_at: string | null;
+  }>;
 
   const tierRows = ((tiers || []) as CourseTierRow[]).filter((t) => t.is_active !== false);
   const tierMap = new Map(tierRows.map((t) => [t.id, t]));
   const courseHasTiers = new Set(tierRows.map((t) => t.course_id));
 
-  const tierIds = tierRows.map((t) => t.id);
   const tierSessionLabels = new Map<string, string[]>();
-
-  if (tierIds.length > 0) {
-    const { data: tierSessions, error: tierSessionsError } = await supabase
-      .from('myuni_tier_sessions')
-      .select(`
-        tier_id,
-        order_index,
-        myuni_live_sessions (
-          id,
-          title,
-          session_number
-        )
-      `)
-      .in('tier_id', tierIds);
-
-    if (tierSessionsError) {
-      console.warn('Tier sessions fetch skipped:', tierSessionsError.message);
-    } else {
-      ((tierSessions || []) as TierSessionRow[]).forEach((row) => {
-        const session = unwrapLiveSession(row);
-        const title =
-          session?.title ||
-          (session?.session_number != null ? `Oturum ${session.session_number}` : null);
-        if (!title) return;
-        const list = tierSessionLabels.get(row.tier_id) || [];
-        list.push(title);
-        tierSessionLabels.set(row.tier_id, list);
-      });
-    }
-  }
+  tierSessions.forEach((row) => {
+    const session = unwrapLiveSession(row);
+    const title = session?.title ||
+      (session?.session_number != null ? `Oturum ${session.session_number}` : null);
+    if (!title) return;
+    const list = tierSessionLabels.get(row.tier_id) || [];
+    list.push(title);
+    tierSessionLabels.set(row.tier_id, list);
+  });
 
   const courseMap = new Map((courses || []).map((c) => [c.id, c]));
   const lessonsByCourse = new Map<string, ModuleProgressItem[]>();
@@ -580,27 +534,6 @@ export async function getEnrollmentOverview(options?: {
       [...list].sort((a, b) => a.section_order - b.section_order || a.order_index - b.order_index)
     );
   });
-
-  const allLessonIds = [...new Set(((lessons || []) as LessonRow[]).map((l) => l.id))];
-  let progressRows: Array<{
-    user_id: string;
-    lesson_id: string;
-    is_completed: boolean | null;
-    watch_time_seconds: number | null;
-    quiz_score: number | null;
-    updated_at: string | null;
-  }> = [];
-
-  if (allLessonIds.length > 0 && userIds.length > 0) {
-    const { data: progressData, error: progressError } = await supabase
-      .from('myuni_user_progress')
-      .select('user_id, lesson_id, is_completed, watch_time_seconds, quiz_score, updated_at')
-      .in('lesson_id', allLessonIds)
-      .in('user_id', userIds);
-
-    if (progressError) throw progressError;
-    progressRows = progressData || [];
-  }
 
   const progressKey = (userId: string, lessonId: string) => `${userId}:${lessonId}`;
   const progressMap = new Map(progressRows.map((p) => [progressKey(p.user_id, p.lesson_id), p]));

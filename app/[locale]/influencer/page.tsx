@@ -8,26 +8,7 @@ import {
   Clock, Percent, RefreshCw, AlertCircle, TrendingDown
 } from 'lucide-react';
 import { useUser } from '@clerk/nextjs';
-import { createClientComponentClient } from '@supabase/auth-helpers-nextjs';
-
-// Tek Supabase client - sadece ana veritabanı
-const supabase = createClientComponentClient({
-  supabaseUrl: process.env.NEXT_PUBLIC_SUPABASE_IDENTITY_URL,
-  supabaseKey: process.env.NEXT_PUBLIC_SUPABASE_IDENTITY_PUBLISHABLE_KEY,
-});
-
-// Test Supabase connection
-const testSupabaseConnection = async () => {
-  try {
-    console.log('🧪 Testing main database connection...');
-    const { data, error } = await supabase.from('user_module_access').select('count').limit(1);
-    console.log('🧪 Connection test result:', { data, error });
-    return !error;
-  } catch (error) {
-    console.error('🧪 Connection test failed:', error);
-    return false;
-  }
-};
+import { fetchInfluencerData, type InfluencerDataCode, type InfluencerDataCampaign, type InfluencerDataOrder } from '@/app/lib/influencer/client';
 
 // Types
 interface DashboardStats {
@@ -327,38 +308,9 @@ const DashboardContent = ({ locale }: { locale: string }) => {
   const [topCourses, setTopCourses] = useState<TopCourse[]>([]);
   const [activeCampaigns, setActiveCampaigns] = useState<ActiveCampaign[]>([]);
   const [currentUser, setCurrentUser] = useState<User | null>(null);
-  const [connectionStatus, setConnectionStatus] = useState<'testing' | 'connected' | 'failed'>('testing');
 
   const { user: clerkUser, isLoaded } = useUser();
   const t = texts[locale as keyof typeof texts] || texts.tr;
-
-  // Test connection on mount
-  useEffect(() => {
-    const testConnection = async () => {
-      try {
-        console.log('🧪 Testing database connection...');
-        setConnectionStatus('testing');
-        
-        const isConnected = await testSupabaseConnection();
-        
-        if (isConnected) {
-          console.log('✅ Database connection successful');
-          setConnectionStatus('connected');
-        } else {
-          console.error('❌ Database connection failed');
-          setConnectionStatus('failed');
-          setError('Veritabanına bağlanılamadı');
-        }
-      } catch (err: unknown) {
-        console.error('💥 Connection test error:', err);
-        setConnectionStatus('failed');
-        const errorMessage = err instanceof Error ? err.message : 'Bilinmeyen hata';
-        setError('Veritabanı bağlantı testi başarısız: ' + errorMessage);
-      }
-    };
-    
-    testConnection();
-  }, []);
 
   // Get current user - SADECE CLERK VERİSİ KULLAN
   useEffect(() => {
@@ -425,83 +377,8 @@ const DashboardContent = ({ locale }: { locale: string }) => {
     setError(null);
     
     try {
-      // 1. Kullanıcının modül erişimlerini kontrol et
-      console.log('📡 Checking user module access...');
-      const { data: userAccess, error: accessError } = await supabase
-        .from('user_module_access')
-        .select('*')
-        .eq('clerk_user_id', currentUser.id)
-        .eq('is_enabled', true);
-
-      console.log('🎟️ User access result:', { userAccess, accessError });
-
-      if (accessError) {
-        console.error('❌ Access error:', accessError);
-        throw accessError;
-      }
-
-      if (!userAccess || userAccess.length === 0) {
-        console.log('⚠️ No module access found for user');
-        setError('Bu modüle erişim yetkiniz bulunmamaktadır.');
-        setLoading(false);
-        return;
-      }
-
-      // 2. Kullanıcının discount code'larını al
-      console.log('📡 Fetching user discount codes...');
-      const { data: userCodes, error: codesError } = await supabase
-        .from('discount_codes')
-        .select('*')
-        .eq('influencer_id', currentUser.id);
-
-      console.log('🎟️ User codes result:', { userCodes, codesError });
-
-      if (codesError) {
-        console.error('❌ Codes error:', codesError);
-        // Kod hatası olsa bile devam et, belki kod yoktur
-        console.log('⚠️ No discount codes found, continuing...');
-      }
-
-      const userDiscountCodes = userCodes?.map(code => code.code) || [];
-      console.log('📋 User discount codes:', userDiscountCodes);
-      
-      // 3. Kampanyaları al
-      console.log('📡 Fetching campaigns...');
-      const { data: campaignsData, error: campaignsError } = await supabase
-        .from('campaigns')
-        .select('*')
-        .eq('influencer_id', currentUser.id)
-        .order('created_at', { ascending: false });
-
-      console.log('🎯 Campaigns result:', { campaignsData, campaignsError });
-
-      if (campaignsError) {
-        console.warn('⚠️ Campaigns error (non-blocking):', campaignsError);
-      }
-
-      // 4. Siparişleri al (sadece kullanıcının kodları varsa)
-      console.log('📡 Fetching orders...');
-      let ordersData = [];
-      if (userDiscountCodes.length > 0) {
-        console.log('🔍 Searching orders with codes:', userDiscountCodes);
-        
-        const { data: orders, error: ordersError } = await supabase
-          .from('orders')
-          .select('*')
-          .eq('enrolled', true)
-          .in('discountcode', userDiscountCodes)
-          .order('created_at', { ascending: false });
-
-        console.log('📦 Orders result:', { orders, ordersError });
-
-        if (ordersError) {
-          console.warn('⚠️ Orders error (non-blocking):', ordersError);
-        } else {
-          ordersData = orders || [];
-        }
-      } else {
-        console.log('⚠️ No discount codes found, skipping orders fetch');
-      }
+      const { codes: userCodes, campaigns: campaignsData, orders: ordersData } =
+        await fetchInfluencerData<{ codes: InfluencerDataCode[]; campaigns: InfluencerDataCampaign[]; orders: InfluencerDataOrder[] }>('home');
 
       // 5. Veri işleme
       console.log('🔄 Processing data...');
@@ -521,7 +398,7 @@ const DashboardContent = ({ locale }: { locale: string }) => {
           commission_rate: commissionRate,
           status: order.status,
           created_at: order.created_at,
-          discountcode: order.discountcode
+          discountcode: order.discountcode || undefined
         };
       });
 
@@ -625,43 +502,21 @@ const DashboardContent = ({ locale }: { locale: string }) => {
   }, [currentUser]);
 
   useEffect(() => {
-    if (currentUser && connectionStatus === 'connected') {
-      console.log('🚀 Dashboard useEffect triggered with user:', currentUser);
-      fetchDashboardData().catch(err => {
-        console.error('🔥 Unhandled error in fetchDashboardData:', err);
-      });
-    } else if (connectionStatus === 'failed') {
-      console.log('❌ Skipping data fetch due to connection failure');
-      setLoading(false);
-    } else {
-      console.log('⏳ Waiting for currentUser and connection...', { 
-        hasUser: !!currentUser, 
-        connectionStatus 
-      });
-    }
-  }, [currentUser, connectionStatus, fetchDashboardData]);
+    if (currentUser) fetchDashboardData();
+  }, [currentUser, fetchDashboardData]);
 
   // Handle refresh
   const handleRefresh = () => {
     fetchDashboardData();
   };
 
-  if (loading || connectionStatus === 'testing') {
+  if (loading) {
     return (
       <div className="min-h-screen bg-neutral-50 dark:bg-neutral-900 py-8 sm:py-12">
         <div className="max-w-full xl:max-w-[1500px] 2xl:max-w-[1700px] mx-auto px-4 sm:px-6 lg:px-8 xl:px-12">
           <div className="animate-pulse">
             <div className="h-8 bg-neutral-200 dark:bg-neutral-700 rounded w-64 mb-4"></div>
             <div className="h-4 bg-neutral-200 dark:bg-neutral-700 rounded w-96 mb-8"></div>
-            
-            {connectionStatus === 'testing' && (
-              <div className="text-center py-8">
-                <div className="inline-flex items-center px-4 py-2 bg-blue-50 dark:bg-blue-900/20 text-blue-700 dark:text-blue-300 rounded-lg">
-                  <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-blue-700 mr-2"></div>
-                  Veritabanı bağlantısı test ediliyor...
-                </div>
-              </div>
-            )}
             
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-6 mb-8">
               {[...Array(4)].map((_, i) => (

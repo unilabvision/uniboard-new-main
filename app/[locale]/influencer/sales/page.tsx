@@ -8,18 +8,7 @@ import {
   RefreshCw, ExternalLink, Target, Percent, Tag
 } from 'lucide-react';
 import { useUser } from '@clerk/nextjs';
-import { createClientComponentClient } from '@supabase/auth-helpers-nextjs';
-
-// Supabase clients
-const supabaseMain = createClientComponentClient({
-  supabaseUrl: process.env.NEXT_PUBLIC_SUPABASE_IDENTITY_URL,
-  supabaseKey: process.env.NEXT_PUBLIC_SUPABASE_IDENTITY_PUBLISHABLE_KEY,
-});
-
-const supabaseProfiles = createClientComponentClient({
-  supabaseUrl: process.env.NEXT_PUBLIC_SUPABASE_IDENTITY_URL,
-  supabaseKey: process.env.NEXT_PUBLIC_SUPABASE_IDENTITY_PUBLISHABLE_KEY
-});
+import { fetchInfluencerData, type InfluencerDataCode, type InfluencerDataCampaign } from '@/app/lib/influencer/client';
 
 // Types
 interface SaleRecord {
@@ -683,34 +672,12 @@ const DashboardContent = ({ locale }: { locale: string }) => {
     const getCurrentUser = async () => {
       if (!isLoaded || !clerkUser) return;
 
-      try {
-        const { data: profile } = await supabaseProfiles
-          .from('user_profiles')
-          .select('*')
-          .eq('clerk_id', clerkUser.id)
-          .single();
-        
-        setCurrentUser({
-          id: clerkUser.id,
-          name: profile?.first_name && profile?.last_name 
-            ? `${profile.first_name} ${profile.last_name}`
-            : profile?.first_name 
-            || clerkUser.fullName 
-            || clerkUser.firstName 
-            || clerkUser.emailAddresses[0]?.emailAddress?.split('@')[0] 
-            || 'Kullanıcı',
-          email: profile?.email || clerkUser.emailAddresses[0]?.emailAddress || '',
-          commission_rate: 15,
-          userType: profile?.user_type
-        });
-      } catch {
-        setCurrentUser({
-          id: clerkUser.id,
-          name: clerkUser.fullName || clerkUser.firstName || 'Kullanıcı',
-          email: clerkUser.emailAddresses[0]?.emailAddress || '',
-          commission_rate: 15
-        });
-      }
+      setCurrentUser({
+        id: clerkUser.id,
+        name: clerkUser.fullName || clerkUser.firstName || clerkUser.emailAddresses[0]?.emailAddress?.split('@')[0] || 'Kullanıcı',
+        email: clerkUser.emailAddresses[0]?.emailAddress || '',
+        commission_rate: 15,
+      });
     };
 
     getCurrentUser();
@@ -726,14 +693,8 @@ const DashboardContent = ({ locale }: { locale: string }) => {
     try {
       console.log('🔍 Fetching sales data for user:', currentUser.id);
 
-      // Debug 1: Check user's discount codes first
-      const { data: userCodes, error: codesError } = await supabaseMain
-        .from('discount_codes')
-        .select('*')
-        .eq('influencer_id', currentUser.id);
-
-      console.log('🎟️ User discount codes:', userCodes);
-      console.log('❌ Codes error:', codesError);
+      const { codes: userCodes, orders: ordersData, campaigns: campaignsData } =
+        await fetchInfluencerData<{ codes: InfluencerDataCode[]; orders: SaleRecord[]; campaigns: InfluencerDataCampaign[] }>('sales');
 
       if (!userCodes || userCodes.length === 0) {
         console.log('⚠️ No discount codes found for this user');
@@ -759,21 +720,6 @@ const DashboardContent = ({ locale }: { locale: string }) => {
       const userDiscountCodes = userCodes.map(code => code.code);
       console.log('📋 User discount code list:', userDiscountCodes);
 
-      // Debug 2: Check orders with these discount codes
-      const { data: ordersData, error: ordersError } = await supabaseMain
-        .from('orders')
-        .select('*')
-        .eq('enrolled', true)
-        .in('discountcode', userDiscountCodes)
-        .order('created_at', { ascending: false });
-
-      console.log('📦 Orders data:', ordersData);
-      console.log('❌ Orders error:', ordersError);
-
-      if (ordersError) {
-        throw ordersError;
-      }
-
       if (!ordersData || ordersData.length === 0) {
         console.log('⚠️ No orders found with user discount codes');
         setSales([]);
@@ -793,24 +739,6 @@ const DashboardContent = ({ locale }: { locale: string }) => {
         });
         setLoading(false);
         return;
-      }
-
-      // Debug 3: Get campaign data if needed
-      const campaignIds = userCodes
-        .filter(code => code.campaign_id)
-        .map(code => code.campaign_id);
-
-      let campaignsData = [];
-      if (campaignIds.length > 0) {
-        const { data: campaigns, error: campaignsError } = await supabaseMain
-          .from('campaigns')
-          .select('*')
-          .in('id', campaignIds);
-        
-        console.log('🎯 Campaigns data:', campaigns);
-        console.log('❌ Campaigns error:', campaignsError);
-        
-        campaignsData = campaigns || [];
       }
 
       // Process sales data
@@ -835,8 +763,8 @@ const DashboardContent = ({ locale }: { locale: string }) => {
             code: matchingDiscountCode.code,
             discount_amount: matchingDiscountCode.discount_amount,
             discount_type: matchingDiscountCode.discount_type,
-            commission: matchingDiscountCode.commission,
-            campaign_id: matchingDiscountCode.campaign_id
+            commission: matchingDiscountCode.commission || 15,
+            campaign_id: matchingDiscountCode.campaign_id || undefined
           } : undefined,
           campaign: campaign ? {
             id: campaign.id,
